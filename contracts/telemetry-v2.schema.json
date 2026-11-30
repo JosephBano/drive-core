@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Muestra de telemetría DriveCore v2",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "source", "sequence", "rpm", "speed_kmh", "coolant_c", "gnss", "dtcs"],
+  "properties": {
+    "version": { "const": 2 },
+    "source": { "enum": ["simulated", "obd2"] },
+    "sequence": { "type": "integer", "minimum": 0, "maximum": 4294967295 },
+    "rpm": { "type": "number", "minimum": 0, "maximum": 16383.75 },
+    "speed_kmh": { "type": "integer", "minimum": 0, "maximum": 255 },
+    "coolant_c": { "type": "integer", "minimum": -40, "maximum": 215 },
+    "gnss": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["valid"],
+      "properties": {
+        "valid": { "type": "boolean" },
+        "lat": { "type": "number", "minimum": -90, "maximum": 90 },
+        "lon": { "type": "number", "minimum": -180, "maximum": 180 },
+        "speed_kmh": { "type": "number", "minimum": 0, "maximum": 500 }
+      }
+    },
+    "dtcs": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^[PCBU][0-3][0-9A-F]{3}$"
+      }
+    }
+  }
+}

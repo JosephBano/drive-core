@@ -1,0 +1,34 @@
+{
+  "version": 1,
+  "author": "DriveCore",
+  "editor": "wokwi",
+  "parts": [
+    { "type": "board-esp32-devkit-c-v4", "id": "esp", "top": 0, "left": 0, "attrs": {} },
+    { "type": "board-ssd1306", "id": "oled1", "top": -140, "left": 220, "attrs": { "i2cAddress": "0x3c" } },
+    { "type": "wokwi-microsd-card", "id": "sd1", "top": 60, "left": 220, "attrs": {} },
+    { "type": "wokwi-buzzer", "id": "bz1", "top": 40, "left": -170, "attrs": { "mode": "smooth", "volume": "0.3" } },
+    { "type": "wokwi-slide-switch", "id": "sw_mute", "top": 145, "left": -155, "attrs": {} }
+  ],
+  "connections": [
+    [ "esp:TX", "$serialMonitor:RX", "", [] ],
+    [ "esp:RX", "$serialMonitor:TX", "", [] ],
+    [ "oled1:GND", "esp:GND.2", "black", [] ],
+    [ "oled1:VCC", "esp:3V3", "red", [] ],
+    [ "oled1:SCL", "esp:22", "blue", [] ],
+    [ "oled1:SDA", "esp:21", "green", [] ],
+    [ "sd1:GND", "esp:GND.2", "black", [] ],
+    [ "sd1:VCC", "esp:3V3", "red", [] ],
+    [ "sd1:CS", "esp:5", "green", [] ],
+    [ "sd1:SCK", "esp:18", "orange", [] ],
+    [ "sd1:DO", "esp:19", "purple", [] ],
+    [ "sd1:DI", "esp:23", "blue", [] ],
+    [ "bz1:1", "esp:GND.1", "black", [] ],
+    [ "bz1:2", "esp:25", "yellow", [] ],
+    [ "sw_mute:1", "esp:3V3", "red", [] ],
+    [ "sw_mute:2", "esp:26", "cyan", [] ],
+    [ "sw_mute:3", "esp:GND.1", "black", [] ]
+  ],
+  "serialMonitor": {
+    "display": "auto"
+  }
+}

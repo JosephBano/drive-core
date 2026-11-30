@@ -1,0 +1,21 @@
+# De la simulación al vehículo
+
+El prototipo emula los **payloads** del servicio OBD-II `01` (datos en vivo). Para cada solicitud, la ECU ficticia devuelve los bytes que el decodificador recibiría después de extraerlos del transporte.
+
+| Solicitud | Ejemplo de respuesta | Conversión |
+| --- | --- | --- |
+| `01 0C` | `41 0C 1A F8` | `(256 × A + B) / 4` rpm |
+| `01 0D` | `41 0D 34` | `A` km/h |
+| `01 05` | `41 05 7E` | `A - 40` °C |
+
+La simulación cubre el intercambio a nivel de aplicación y la salida JSON. El arbitraje CAN, ISO-TP, los tiempos de espera del adaptador y el comportamiento eléctrico requieren validación aparte.
+
+1. Ejecutar la demo local y usar su salida JSONL para probar los primeros consumidores.
+2. Ejecutar el sketch en Wokwi y comprobar el monitor serie. Cuando llegue la placa, cargar el firmware de simulación en banco y comparar las muestras.
+3. Confirmar la variante Bluetooth del Vgate iCar Pro y comprobar que el ESP32 pueda conectarse a ella. Un adaptador ELM327 requiere un cliente de comandos y un parser de su salida. Un enlace CAN directo requiere un transceptor y una capa de transporte; la elección depende de los protocolos del vehículo y de la placa.
+4. Alimentar el decodificador existente con los payloads del transporte elegido. Probar en banco las respuestas válidas, los PIDs ausentes, las respuestas truncadas y los tiempos de espera. El contrato de telemetría deberá incorporar una fuente real antes de registrar esas muestras.
+5. Comparar las mismas tres lecturas con una herramienta de diagnóstico de referencia en el Chevrolet Aveo Family 2014, estacionado, usando solicitudes de lectura. Validar la alimentación y el montaje antes de instalar el dispositivo.
+
+6. Integrar el GNSS por UART, la OLED y la microSD. En banco, comprobar que la captura continúe con el teléfono desconectado y que, tras un corte de alimentación durante una escritura, los registros previamente guardados se puedan recuperar.
+
+La [especificación del producto](producto.md) describe las capacidades posteriores a la prueba de concepto.

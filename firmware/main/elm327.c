@@ -1,0 +1,163 @@
+#include "elm327.h"
+
+#include <ctype.h>
+#include <string.h>
+
+const char *const ELM327_INIT_COMMANDS[] = {
+    "ATZ",   // Reinicio del adaptador
+    "ATE0",  // Desactivar eco de comandos
+    "ATL0",  // Desactivar saltos de línea extra
+    "ATS0",  // Desactivar espacios entre bytes hex
+    "ATH0",  // Ocultar cabeceras de trama CAN/ISO
+    "ATSP0"  // Detección automática de protocolo del vehículo
+};
+
+const size_t ELM327_INIT_COMMAND_COUNT =
+    sizeof(ELM327_INIT_COMMANDS) / sizeof(ELM327_INIT_COMMANDS[0]);
+
+static int hex_value(char c)
+{
+    if (c >= '0' && c <= '9') {
+        return c - '0';
+    }
+    if (c >= 'A' && c <= 'F') {
+        return c - 'A' + 10;
+    }
+    if (c >= 'a' && c <= 'f') {
+        return c - 'a' + 10;
+    }
+    return -1;
+}
+
+static bool contains_token_ci(const char *haystack, const char *needle)
+{
+    if (!haystack || !needle || needle[0] == '\0') {
+        return false;
+    }
+
+    size_t needle_len = strlen(needle);
+    for (const char *p = haystack; *p != '\0'; ++p) {
+        size_t i = 0;
+        while (i < needle_len && p[i] != '\0' &&
+               toupper((unsigned char)p[i]) == toupper((unsigned char)needle[i])) {
+            ++i;
+        }
+        if (i == needle_len) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool elm327_is_ok_response(const char *raw)
+{
+    if (!raw) {
+        return false;
+    }
+    return contains_token_ci(raw, "OK");
+}
+
+elm327_status_t elm327_parse_hex_response(const char *raw,
+                                          uint8_t *out_bytes,
+                                          size_t max_bytes,
+                                          size_t *out_len)
+{
+    if (!out_len) {
+        return ELM327_ERR_FORMAT;
+    }
+    *out_len = 0;
+
+    if (!raw || !out_bytes || max_bytes == 0) {
+        return ELM327_ERR_FORMAT;
+    }
+
+    if (contains_token_ci(raw, "NO DATA")) {
+        return ELM327_ERR_NO_DATA;
+    }
+    if (contains_token_ci(raw, "STOPPED")) {
+        return ELM327_ERR_STOPPED;
+    }
+    if (contains_token_ci(raw, "UNABLE TO CONNECT")) {
+        return ELM327_ERR_UNABLE_TO_CONNECT;
+    }
+    if (contains_token_ci(raw, "BUS INIT") || contains_token_ci(raw, "CAN ERROR") ||
+        contains_token_ci(raw, "BUS ERROR") || contains_token_ci(raw, "DATA ERROR")) {
+        return ELM327_ERR_BUS_ERROR;
+    }
+    if (strchr(raw, '?') != NULL) {
+        return ELM327_ERR_UNKNOWN_CMD;
+    }
+
+    // Procesa línea por línea para omitir líneas informativas como "SEARCHING..."
+    const char *p = raw;
+    size_t count = 0;
+    int pending_hi = -1;
+
+    while (*p != '\0') {
+        // Encontrar el final de la línea actual
+        const char *line_start = p;
+        while (*p != '\0' && *p != '\r' && *p != '\n') {
+            ++p;
+        }
+        const char *line_end = p;
+        while (*p == '\r' || *p == '\n') {
+            ++p;
+        }
+
+        // Recortar espacios y prompts '>' al inicio y final
+        while (line_start < line_end &&
+               (isspace((unsigned char)*line_start) || *line_start == '>')) {
+            ++line_start;
+        }
+        while (line_end > line_start &&
+               (isspace((unsigned char)line_end[-1]) || line_end[-1] == '>')) {
+            --line_end;
+        }
+
+        if (line_start == line_end) {
+            continue;
+        }
+
+        // Omitir línea "SEARCHING..."
+        size_t len = (size_t)(line_end - line_start);
+        if (len >= 9 &&
+            toupper((unsigned char)line_start[0]) == 'S' &&
+            toupper((unsigned char)line_start[1]) == 'E' &&
+            toupper((unsigned char)line_start[2]) == 'A') {
+            continue;
+        }
+
+        for (const char *c = line_start; c < line_end; ++c) {
+            if (isspace((unsigned char)*c)) {
+                if (pending_hi >= 0) {
+                    return ELM327_ERR_FORMAT;
+                }
+                continue;
+            }
+            int nib = hex_value(*c);
+            if (nib < 0) {
+                return ELM327_ERR_FORMAT;
+            }
+            if (pending_hi < 0) {
+                pending_hi = nib;
+            } else {
+                if (count >= max_bytes) {
+                    return ELM327_ERR_OVERFLOW;
+                }
+                out_bytes[count++] = (uint8_t)((pending_hi << 4) | nib);
+                pending_hi = -1;
+            }
+        }
+
+        if (pending_hi >= 0) {
+            return ELM327_ERR_FORMAT;
+        }
+    }
+
+    if (count == 0) {
+        return ELM327_ERR_EMPTY;
+    }
+
+    *out_len = count;
+    return ELM327_OK;
+}

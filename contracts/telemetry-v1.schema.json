@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Muestra de telemetría DriveCore v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "source", "sequence", "rpm", "speed_kmh", "coolant_c"],
+  "properties": {
+    "version": {"const": 1},
+    "source": {"const": "simulated"},
+    "sequence": {"type": "integer", "minimum": 0, "maximum": 4294967295},
+    "rpm": {"type": "number", "minimum": 0, "maximum": 16383.75},
+    "speed_kmh": {"type": "integer", "minimum": 0, "maximum": 255},
+    "coolant_c": {"type": "integer", "minimum": -40, "maximum": 215}
+  }
+}

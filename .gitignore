@@ -1,0 +1,15 @@
+# Artefactos de compilación y simulación local
+build/
+firmware/build/
+firmware/sdkconfig
+firmware/sdkconfig.old
+
+# Dependencias y temporales
+node_modules/
+__pycache__/
+*.pyc
+*.o
+*.elf
+*.bin
+*.map
+.DS_Store

@@ -1,0 +1,3 @@
+idf_component_register(SRCS "main.c" "obd.c" "telemetry.c" "gnss.c" "elm327.c" "sync_proto.c"
+                       INCLUDE_DIRS "."
+                       PRIV_REQUIRES freertos)

@@ -1,0 +1,43 @@
+#ifndef DRIVECORE_SYNC_PROTO_H
+#define DRIVECORE_SYNC_PROTO_H
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+typedef struct {
+    const char *device_id;
+    const char *firmware_version;
+    bool sd_ok;
+    bool obd_reading;
+    bool gnss_fix;
+    bool audio_muted;
+    unsigned pending_trips;
+    const char (*active_dtcs)[6];
+    size_t active_dtc_count;
+} sync_device_status_t;
+
+typedef struct {
+    int64_t after_sequence;
+    unsigned limit;
+} sync_cursor_t;
+
+typedef struct {
+    char trip_id[32];
+    uint32_t last_sequence;
+    uint32_t sample_count;
+} sync_ack_t;
+
+// Serializa la respuesta JSON de GET /api/v1/status.
+int sync_format_status_json(const sync_device_status_t *status, char *buffer, size_t size);
+
+// Parsea query string "after_sequence=99&limit=50" con valores seguros por defecto.
+bool sync_parse_samples_query(const char *query, sync_cursor_t *cursor);
+
+// Parsea el cuerpo JSON de POST /api/v1/trips/{id}/ack.
+bool sync_parse_ack_json(const char *body, sync_ack_t *ack);
+
+// Serializa la respuesta JSON de confirmación de ACK.
+int sync_format_ack_response_json(const char *trip_id, bool accepted, char *buffer, size_t size);
+
+#endif
