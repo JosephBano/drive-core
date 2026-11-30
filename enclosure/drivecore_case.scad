@@ -188,8 +188,8 @@ module lid_shell() {
         }
 
         // Ventana rectangular de la pantalla OLED
-        translate([oled_offset_x, oled_offset_y, -0.5])
-            cube([oled_win_w, oled_win_h, lid_thick + 2.0], center = true);
+        translate([oled_offset_x, oled_offset_y, lid_thick / 2])
+            cube([oled_win_w, oled_win_h, lid_thick + 4.0], center = true);
 
         // Perforaciones M2 en los postes del OLED
         for (sx = [-1, 1], sy = [-1, 1]) {
