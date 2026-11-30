@@ -21,8 +21,21 @@ typedef enum {
 extern const char *const ELM327_INIT_COMMANDS[];
 extern const size_t ELM327_INIT_COMMAND_COUNT;
 
-// Parsea una respuesta ASCII de ELM327 (con espacios, CR/LF, eco opcional o prompt '>')
-// y extrae los bytes hexadecimales del payload OBD-II.
+typedef struct {
+    // Envía command (ya terminado en CR) y lee hasta '>' inclusive.
+    // La respuesta debe terminar en NUL. Devuelve false ante error, timeout o truncamiento.
+    bool (*exchange)(void *context, const char *command, char *response, size_t capacity);
+    void *context;
+} elm327_link_t;
+
+// Configura una conexión ELM327 abierta, desactivando el eco y las cabeceras.
+bool elm327_initialize(const elm327_link_t *link);
+
+// Implementación de request_pid. El contexto apunta a un elm327_link_t inicializado.
+size_t elm327_request_pid(void *context, uint8_t pid, uint8_t *response, size_t capacity);
+
+// Extrae el payload OBD-II de una respuesta ASCII sin eco del comando.
+// Admite espacios, separadores CR/LF y el prompt '>'.
 elm327_status_t elm327_parse_hex_response(const char *raw,
                                           uint8_t *out_bytes,
                                           size_t max_bytes,

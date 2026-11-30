@@ -22,24 +22,51 @@ La demo imprime 20 muestras de un recorrido reproducible. Con Python 3, `make te
 
 El [contrato JSON](contracts/telemetry-v1.schema.json) identifica la fuente de cada muestra. La secuencia comienza en cero al arrancar y cuenta las muestras dentro de esa ejecución.
 
+## Pruebas de contratos y sincronización
+
+Con Python 3.12 o posterior y Node.js 24 o posterior:
+
+```sh
+python -m pip install -r tests/requirements.txt
+make test test-contracts test-mobile PYTHON=python
+```
+
+La validación de contratos usa la telemetría v1 y el estado v1 que generan los serializadores C.
+Para telemetría v2 se usan muestras de prueba hasta que exista un productor. El esquema SQLite
+se prueba en memoria con claves foráneas activadas.
+
 ## Simular un ESP32 en el navegador
 
 ```sh
 make wokwi-sketch
 ```
 
-Abre la [plantilla ESP32 de Wokwi](https://wokwi.com/projects/new/esp32), pega `build/host/drivecore.ino` en `sketch.ino`, `firmware/diagram.json` en `diagram.json` y agrega las librerías de `firmware/libraries.txt` (`Adafruit GFX Library` y `Adafruit SSD1306`) en el Library Manager. Al pulsar ▶, el monitor serie emite una muestra JSONL por segundo, la pantalla OLED muestra RPM/velocidad/temperatura, la microSD registra `/telemetry.jsonl` y el buzzer emite alertas cuando RPM ≥ 2600 o temperatura ≥ 85 °C. El sketch se genera a partir del código C compartido con ESP-IDF. [Guía de simulación ESP32 de Wokwi](https://docs.wokwi.com/guides/esp32).
+El proyecto Arduino queda en `build/host/drivecore/`, con una unidad de compilación por
+archivo C. Abre la [plantilla ESP32 de Wokwi](https://wokwi.com/projects/new/esp32),
+copia `drivecore.ino` a `sketch.ino` y añade los archivos `.c` y `.h` en pestañas con sus nombres originales.
+Copia `diagram.json` y agrega las librerías de `libraries.txt` desde el Library Manager.
+Al pulsar ▶, el monitor serie emite JSONL, la pantalla OLED muestra el estado y las alertas,
+la microSD registra `/telemetry.jsonl` y el buzzer avisa cuando hay una alerta con audio activo.
+También puedes compilar el mismo sketch con Arduino CLI si tienes instalado el core ESP32 y las librerías.
 
-Para compilar el firmware nativo, activa el entorno de ESP-IDF y ejecuta:
+```sh
+arduino-cli compile --fqbn esp32:esp32:esp32 build/host/drivecore
+```
+
+Para el firmware nativo, activa ESP-IDF v5.5.4 y ejecuta:
 
 ```sh
 cd firmware
 idf.py set-target esp32
 idf.py build
-idf.py uf2
 ```
 
-Desde la [plantilla para firmware personalizado](https://wokwi.com/projects/345965837035766355), pulsa F1 en el editor y elige **Upload Firmware and Start Simulation…**. Selecciona `firmware/build/uf2.bin`. El directorio `firmware/` también incluye la configuración para Wokwi CLI o VS Code. [Configuración Wokwi para ESP-IDF](https://docs.wokwi.com/vscode/project-config#esp-idf-support).
+Abre `firmware/` como carpeta de trabajo en VS Code y ejecuta **Wokwi: Start Simulator**, o ejecuta
+`wokwi-cli .` desde ese directorio con el CLI configurado. Wokwi usa el manifiesto, las imágenes de
+flash y el ELF generados por el build. El firmware nativo emite telemetría en el monitor serie.
+Para cargarlo en la [plantilla web de firmware personalizado](https://wokwi.com/projects/345965837035766355),
+genera `build/uf2.bin` con `idf.py uf2` y selecciona **Upload Firmware and Start Simulation…**.
+[Guía de Wokwi para ESP-IDF](https://docs.wokwi.com/vscode/esp-idf).
 
 ## Monorepo
 

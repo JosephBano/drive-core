@@ -21,10 +21,13 @@ export interface SyncProgress {
 }
 
 export class DriveCoreSyncClient {
-  constructor(
-    private readonly baseUrl: string = "http://192.168.4.1",
-    private readonly fetchImpl: typeof fetch = fetch
-  ) {}
+  private readonly baseUrl: string;
+  private readonly fetchImpl: typeof fetch;
+
+  constructor(baseUrl: string = "http://192.168.4.1", fetchImpl: typeof fetch = fetch) {
+    this.baseUrl = baseUrl;
+    this.fetchImpl = fetchImpl;
+  }
 
   async getStatus(): Promise<DeviceStatusV1> {
     const res = await this.fetchImpl(`${this.baseUrl}/api/v1/status`);

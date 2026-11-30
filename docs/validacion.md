@@ -10,6 +10,13 @@ El prototipo emula los **payloads** del servicio OBD-II `01` (datos en vivo). Pa
 
 La simulación cubre el intercambio a nivel de aplicación y la salida JSON. El arbitraje CAN, ISO-TP, los tiempos de espera del adaptador y el comportamiento eléctrico requieren validación aparte.
 
+La función `telemetry_collect` acepta un `obd_transport_t` para leer los tres PIDs con el mismo decodificador.
+Para usar ELM327, abre la conexión del adaptador y proporciona un `elm327_link_t` cuya función
+`exchange` envíe el comando y lea hasta el prompt `>` con tiempo de espera. Llama a
+`elm327_initialize` y pasa `{elm327_request_pid, &link}` como transporte. Cada lectura
+espera un único payload para el PID solicitado. Las pruebas usan respuestas simuladas del
+adaptador. La demo sigue publicando el JSON de simulación v1.
+
 1. Ejecutar la demo local y usar su salida JSONL para probar los primeros consumidores.
 2. Ejecutar el sketch en Wokwi y comprobar el monitor serie. Cuando llegue la placa, cargar el firmware de simulación en banco y comparar las muestras.
 3. Confirmar la variante Bluetooth del Vgate iCar Pro y comprobar que el ESP32 pueda conectarse a ella. Un adaptador ELM327 requiere un cliente de comandos y un parser de su salida. Un enlace CAN directo requiere un transceptor y una capa de transporte; la elección depende de los protocolos del vehículo y de la placa.

@@ -1,9 +1,15 @@
-
+#include <Arduino.h>
 #include <Wire.h>
 #include <SPI.h>
 #include <SD.h>
 #include <Adafruit_GFX.h>
 #include <Adafruit_SSD1306.h>
+
+extern "C" {
+#include "gnss.h"
+#include "obd.h"
+#include "telemetry.h"
+}
 
 static constexpr const char *FIRMWARE_VERSION = "v1.0";
 

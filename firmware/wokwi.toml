@@ -1,4 +1,5 @@
 [wokwi]
 version = 1
+# idf.py build genera el manifiesto con la aplicación, el bootloader y las particiones.
 firmware = 'build/flasher_args.json'
 elf = 'build/drivecore.elf'

@@ -1,6 +1,7 @@
 #include "elm327.h"
 
 #include <ctype.h>
+#include <stdio.h>
 #include <string.h>
 
 const char *const ELM327_INIT_COMMANDS[] = {
@@ -55,6 +56,50 @@ bool elm327_is_ok_response(const char *raw)
         return false;
     }
     return contains_token_ci(raw, "OK");
+}
+
+static bool exchange_command(const elm327_link_t *link, const char *command,
+                             char *response, size_t capacity)
+{
+    return link && link->exchange &&
+           link->exchange(link->context, command, response, capacity) &&
+           memchr(response, '\0', capacity) && strchr(response, '>');
+}
+
+bool elm327_initialize(const elm327_link_t *link)
+{
+    for (size_t i = 0; i < ELM327_INIT_COMMAND_COUNT; ++i) {
+        char command[8];
+        char raw[128] = {0};
+        int written = snprintf(command, sizeof command, "%s\r", ELM327_INIT_COMMANDS[i]);
+        if (written < 0 || (size_t)written >= sizeof command ||
+            !exchange_command(link, command, raw, sizeof raw)) {
+            return false;
+        }
+
+        // ATZ devuelve la identificación, mientras que los ajustes confirman con OK.
+        bool accepted = i == 0 ? contains_token_ci(raw, "ELM327") : elm327_is_ok_response(raw);
+        if (!accepted) {
+            return false;
+        }
+    }
+    return true;
+}
+
+size_t elm327_request_pid(void *context, uint8_t pid, uint8_t *response, size_t capacity)
+{
+    char command[6];
+    char raw[128] = {0};
+    size_t length;
+    if (!response || capacity == 0) {
+        return 0;
+    }
+    snprintf(command, sizeof command, "01%02X\r", (unsigned)pid);
+    if (!exchange_command(context, command, raw, sizeof raw) ||
+        elm327_parse_hex_response(raw, response, capacity, &length) != ELM327_OK) {
+        return 0;
+    }
+    return length;
 }
 
 elm327_status_t elm327_parse_hex_response(const char *raw,

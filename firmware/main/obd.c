@@ -1,5 +1,7 @@
 #include "obd.h"
 
+#include <string.h>
+
 enum {
     MODE_CURRENT_DATA = 0x01,
     MODE_STORED_DTCS = 0x03,
@@ -63,6 +65,22 @@ size_t obd_simulate(unsigned step, const uint8_t request[2], uint8_t response[4]
     default:
         return 0;
     }
+}
+
+size_t obd_simulated_request_pid(void *context, uint8_t pid, uint8_t *response, size_t capacity)
+{
+    const unsigned *step = context;
+    const uint8_t request[] = {MODE_CURRENT_DATA, pid};
+    uint8_t payload[4];
+    if (!step || !response) {
+        return 0;
+    }
+    size_t length = obd_simulate(*step, request, payload);
+    if (length > capacity) {
+        return 0;
+    }
+    memcpy(response, payload, length);
+    return length;
 }
 
 int obd_decode_dtcs(const uint8_t *response, size_t length, char out_dtcs[][6], size_t max_dtcs)

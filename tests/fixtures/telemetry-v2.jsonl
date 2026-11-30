@@ -1,0 +1,2 @@
+{"version":2,"source":"simulated","sequence":0,"rpm":800.0,"speed_kmh":0,"coolant_c":70,"gnss":{"valid":false},"dtcs":[]}
+{"version":2,"source":"obd2","sequence":1,"rpm":2600.0,"speed_kmh":48,"coolant_c":85,"gnss":{"valid":true,"lat":4.71,"lon":-74.07,"speed_kmh":47.5},"dtcs":["P0133"]}

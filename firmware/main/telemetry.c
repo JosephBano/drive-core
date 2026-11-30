@@ -1,11 +1,10 @@
 #include "telemetry.h"
 
-#include "obd.h"
 #include <stdio.h>
 
-bool telemetry_collect_simulated(unsigned step, telemetry_sample_t *sample)
+bool telemetry_collect(const obd_transport_t *transport, unsigned sequence, telemetry_sample_t *sample)
 {
-    if (!sample) {
+    if (!transport || !transport->request_pid || !sample) {
         return false;
     }
 
@@ -13,19 +12,24 @@ bool telemetry_collect_simulated(unsigned step, telemetry_sample_t *sample)
     double values[sizeof pids];
 
     for (size_t i = 0; i < sizeof pids; ++i) {
-        const uint8_t request[] = {0x01, pids[i]};
         uint8_t response[4];
-        size_t length = obd_simulate(step, request, response);
-        if (!obd_decode(pids[i], response, length, &values[i])) {
+        size_t length = transport->request_pid(transport->context, pids[i], response, sizeof response);
+        if (length > sizeof response || !obd_decode(pids[i], response, length, &values[i])) {
             return false;
         }
     }
 
-    sample->sequence = step;
+    sample->sequence = sequence;
     sample->rpm = values[0];
     sample->speed_kmh = values[1];
     sample->coolant_c = values[2];
     return true;
+}
+
+bool telemetry_collect_simulated(unsigned step, telemetry_sample_t *sample)
+{
+    const obd_transport_t transport = {obd_simulated_request_pid, &step};
+    return telemetry_collect(&transport, step, sample);
 }
 
 int telemetry_format_json(const telemetry_sample_t *sample, char *buffer, size_t size)
@@ -40,19 +44,13 @@ int telemetry_format_json(const telemetry_sample_t *sample, char *buffer, size_t
                     sample->sequence, sample->rpm, sample->speed_kmh, sample->coolant_c);
 }
 
-bool telemetry_print_simulated(unsigned step)
+bool telemetry_format_simulated(unsigned step, char *buffer, size_t size)
 {
     telemetry_sample_t sample;
-    char line[160];
-
     if (!telemetry_collect_simulated(step, &sample)) {
         return false;
     }
 
-    int written = telemetry_format_json(&sample, line, sizeof line);
-    if (written < 0 || (size_t)written >= sizeof line) {
-        return false;
-    }
-
-    return printf("%s\n", line) >= 0;
+    int written = telemetry_format_json(&sample, buffer, size);
+    return written >= 0 && (size_t)written < size;
 }
