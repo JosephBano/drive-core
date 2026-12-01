@@ -6,7 +6,8 @@ BIN := build/host
 
 .PHONY: test test-contracts test-mobile simulate
 
-test: $(BIN)/obd_test $(BIN)/gnss_test $(BIN)/elm327_test $(BIN)/telemetry_test $(BIN)/sync_proto_test $(BIN)/simulate
+test: $(BIN)/alerts_test $(BIN)/obd_test $(BIN)/gnss_test $(BIN)/elm327_test $(BIN)/telemetry_test $(BIN)/sync_proto_test $(BIN)/simulate
+	$(BIN)/alerts_test
 	$(BIN)/obd_test
 	$(BIN)/gnss_test
 	$(BIN)/elm327_test
@@ -25,6 +26,9 @@ test-mobile:
 
 simulate: $(BIN)/simulate
 	@$(BIN)/simulate
+
+$(BIN)/alerts_test: tests/alerts_test.c $(CORE)/alerts.c $(CORE)/alerts.h | $(BIN)
+	$(CC) $(CFLAGS) -I$(CORE) $(filter %.c,$^) -o $@
 
 $(BIN)/obd_test: tests/obd_test.c $(CORE)/obd.c $(CORE)/obd.h | $(BIN)
 	$(CC) $(CFLAGS) -I$(CORE) $(filter %.c,$^) -lm -o $@
@@ -51,10 +55,11 @@ $(BIN):
 	mkdir -p $@
 
 WOKWI := $(BIN)/drivecore
+WOKWI_HAL := $(wildcard firmware/arduino/*.h firmware/arduino/*.cpp)
 WOKWI_CORE := $(wildcard $(CORE)/*.h) $(filter-out $(CORE)/main.c,$(wildcard $(CORE)/*.c))
 
 .PHONY: wokwi-sketch
-wokwi-sketch: $(WOKWI)/drivecore.ino $(addprefix $(WOKWI)/,$(notdir $(WOKWI_CORE))) \
+wokwi-sketch: $(WOKWI)/drivecore.ino $(addprefix $(WOKWI)/,$(notdir $(WOKWI_CORE) $(WOKWI_HAL))) \
               $(WOKWI)/diagram.json $(WOKWI)/libraries.txt
 
 $(WOKWI):
@@ -64,6 +69,9 @@ $(WOKWI)/drivecore.ino: firmware/wokwi-sketch.ino.inc | $(WOKWI)
 	cp $< $@
 
 $(WOKWI)/%: $(CORE)/% | $(WOKWI)
+	cp $< $@
+
+$(WOKWI)/%: firmware/arduino/% | $(WOKWI)
 	cp $< $@
 
 $(WOKWI)/%: firmware/% | $(WOKWI)

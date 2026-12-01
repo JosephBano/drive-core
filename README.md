@@ -43,7 +43,7 @@ make wokwi-sketch
 
 El proyecto Arduino queda en `build/host/drivecore/`, con una unidad de compilación por
 archivo C. Abre la [plantilla ESP32 de Wokwi](https://wokwi.com/projects/new/esp32),
-copia `drivecore.ino` a `sketch.ino` y añade los archivos `.c` y `.h` en pestañas con sus nombres originales.
+copia `drivecore.ino` a `sketch.ino` y añade los archivos `.c`, `.cpp` y `.h` en pestañas con sus nombres originales.
 Copia `diagram.json` y agrega las librerías de `libraries.txt` desde el Library Manager.
 Al pulsar ▶, el monitor serie emite JSONL, la pantalla OLED muestra el estado y las alertas,
 la microSD registra `/telemetry.jsonl` y el buzzer avisa cuando hay una alerta con audio activo.
