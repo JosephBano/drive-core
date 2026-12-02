@@ -43,7 +43,7 @@ flowchart TD
 | Electrónica propia | KiCad |
 | Infraestructura futura | NestJS, PostgreSQL y PostGIS |
 
-La selección de componentes y protocolos es provisional. Antes de comprar el adaptador, hay que confirmar la variante del Vgate iCar Pro y su transporte para implementar el cliente correspondiente en el ESP32. La compatibilidad del Chevrolet Aveo Family 2014 se comprobará en el vehículo.
+La selección de componentes y protocolos es provisional. Antes de comprar el adaptador, hay que confirmar la variante del Vgate iCar Pro (recomendado **BLE 4.0** con soporte **ISO 14230-4 KWP2000**) y su transporte para implementar el cliente correspondiente en el ESP32. En pruebas de referencia con un escáner Autel MaxiCheck MX900 se confirmó que el **Chevrolet Aveo Family 2014** responde por **EOBD sobre ISO 14230-4 (KWP2000)** (K-Line, pin 7 del OBD-II).
 
 ## Principios de diseño
 
