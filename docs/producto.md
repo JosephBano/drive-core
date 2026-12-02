@@ -4,6 +4,8 @@ DriveCore busca evolucionar de una prueba de concepto a un producto comercial de
 
 El funcionamiento durante la conducción es autónomo, incluso sin Internet ni un teléfono conectado. El prototipo se plantea sin modificar el cableado original del vehículo.
 
+A largo plazo, DriveCore apunta a ser una plataforma de código abierto para adquirir, interpretar, almacenar y analizar datos automotrices, con compatibilidad multivehículo mediante protocolos estandarizados y perfiles extensibles por fabricante, siempre en solo lectura. Ver [visión](vision.md), [límites de seguridad](seguridad.md), [vehículos de validación](vehiculos.md), [propuesta de contrato v3](contrato-v3.md) y el [roadmap técnico](roadmap.md) con sus issues.
+
 ## Capacidades previstas
 
 | Capacidad | Alcance |

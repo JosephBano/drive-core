@@ -1,0 +1,89 @@
+# Vehículos de validación
+
+DriveCore se valida **un vehículo a la vez**, sin intervenir el cableado y sin interrumpir el uso normal del vehículo. Cada vehículo pasa por las mismas etapas y termina con un reporte. Ningún vehículo se declara compatible sin ese reporte.
+
+## Matriz
+
+| Orden | Vehículo | Protocolo esperado | Verificado | Qué aporta a DriveCore |
+| --- | --- | --- | --- | --- |
+| 1 | Chevrolet Aveo Family 2014 (propio) | EOBD · ISO 14230-4 KWP2000 · línea K (pin 7) | **Sí** (Autel MX900) | Línea base. Validación de la PoC, la línea K y la cadencia |
+| 2 | Nissan Tiida 1.6 2011 | Probable ISO 15765-4 CAN (11 bits, 500 kbps). Podría ser KWP según el mercado | No | Primer vehículo CAN. Mejor candidato para probar la escucha pasiva (era previa a los secure gateways) |
+| 3 | Kia Picanto 2022 | ISO 15765-4 CAN. Posible gateway en el puerto | No | Vehículo moderno. Perfil Hyundai/Kia con lecturas `0x22`. Comprueba qué deja pasar el gateway |
+| 4 | Toyota RAV4 2022 4x2 | ISO 15765-4 CAN. Gateway en el puerto probable | No | Vehículo moderno con parámetros ampliados Toyota (`21`/`22`). Referencia para OBD sobre UDS y longevidad |
+| 5 | Daewoo Racer 1.5 1997 | **Probablemente anterior a OBD-II**: GM ALDL/OBD-I (conector de 12 pines, 160 u 8192 baudios) o carburado | No | Caso límite. Modo solo GNSS y, si es viable, un lector ALDL de solo lectura |
+
+Los protocolos "esperados" son hipótesis. Se confirman con `ATDPN`, con un escáner de referencia o mirando qué pines del conector están poblados: 6/14 indica CAN, 7 indica línea K y 2/10 indica J1850.
+
+### Notas por vehículo
+
+**Aveo 2014.** No tiene gateway: el puerto llega directo a la ECU por línea K. En el ELM327, `ATSP5` (fast init) reduce el tiempo de conexión frente a `ATSP0`. Para la PCB propia hace falta un transceptor de línea K (L9637D o MC33290).
+
+**Tiida 2011.** Si confirma CAN, es el primer vehículo donde probar: TWAI más un transceptor SN65HVD230 en modo listen-only, una captura de 30 segundos y su decodificación con cantools. Si el puerto muestra tráfico difundido, es candidato para evaluar DBC de OpenDBC.
+
+**Picanto 2022.** La lectura legislada debe funcionar a través del gateway. OpenDBC tiene DBC genéricos de Hyundai/Kia, pero el tráfico difundido probablemente no llegue al puerto OBD, así que la captura lo confirma o lo descarta. Los parámetros ampliados se buscarían con `0x22` hacia direcciones físicas (ECU de motor en `7E0`/`7E8`).
+
+**RAV4 2022.** Toyota usa el servicio `21`/`22` para datos ampliados (ECU de motor en `7E0`). OpenDBC tiene DBC de la RAV4 de esta generación, pero esas señales viven en buses detrás del gateway, no en el puerto OBD. Una versión híbrida tendría además datos de la batería, aunque la 4x2 de este plan es de combustión.
+
+**Racer 1997.** Primero hay que identificar el sistema: si es inyección o carburador, y el conector de diagnóstico bajo el tablero o en el compartimiento del motor. Si es GM ALDL de 8192 baudios, el flujo de datos es de solo lectura y viable con el UART del ESP32 y adaptación de nivel. Si es carburado o ALDL de 160 baudios, DriveCore funciona en **modo solo GNSS** (recorridos, velocidad, distancia), lo cual ya es útil y demuestra la degradación controlada.
+
+## Etapas por vehículo
+
+Cada vehículo pasa por estas etapas en orden. No se avanza si la anterior falla.
+
+1. **Identificación.** Año, motor, mercado, ubicación del conector, pines poblados y protocolo detectado.
+2. **Lectura legislada estacionado.** Motor en ralentí: VIN (si existe), PIDs soportados, RPM, velocidad 0 y refrigerante, comparados con un escáner de referencia.
+3. **DTC.** Lectura de los servicios 03/07/0A, comparada con el escáner. **Nunca** se borran.
+4. **Recorrido corto.** De 10 a 15 minutos con GNSS: estabilidad de la conexión, cadencia real, pérdidas y comportamiento al apagar el motor (que deje de consultar).
+5. **Captura pasiva** (solo CAN). 30 segundos en listen-only en el puerto para saber si hay tráfico difundido.
+6. **Parámetros ampliados** (M4). Solo lecturas de perfiles verificados, comparadas con un valor conocido.
+7. **Reporte.**
+
+## Plantilla de reporte
+
+Guardar como `docs/vehiculos/<marca>-<modelo>-<año>.md`:
+
+```markdown
+# <Marca> <Modelo> <Motor> <Año>
+
+- Fecha de prueba:
+- Firmware (commit):
+- Adaptador / transporte:
+- Escáner de referencia:
+
+## Identificación
+- Mercado / país:
+- Conector y pines poblados:
+- Protocolo detectado (ATDPN):
+- VIN disponible: sí / no
+- Gateway observado: sí / no / desconocido
+
+## PIDs soportados (servicio 01)
+<máscaras 00/20/40… y lista decodificada>
+
+## Comparación con el escáner
+| Parámetro | DriveCore | Escáner | Diferencia |
+| --- | --- | --- | --- |
+
+## DTC
+<servicios 03/07/0A>
+
+## Recorrido
+- Duración / distancia:
+- Cadencia real (muestras/s):
+- Solicitudes sin respuesta:
+- Deja de consultar al apagar el motor: sí / no
+
+## Captura pasiva (CAN)
+- Tramas/s observadas:
+- IDs únicos:
+- Archivo de captura:
+
+## Conclusión
+Compatible / parcial / no compatible, y por qué.
+```
+
+## Cómo se agrega un vehículo nuevo
+
+1. Agregar una fila a la matriz con el protocolo esperado.
+2. Recorrer las etapas y escribir el reporte.
+3. Si hay parámetros ampliados verificados, agregar su perfil en `vehicle-db/profiles/<marca>/`.
