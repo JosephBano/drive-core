@@ -78,6 +78,6 @@ genera `build/uf2.bin` con `idf.py uf2` y selecciona **Upload Firmware and Start
 | `mobile/` | Espacio para la app React Native |
 | `hardware/` | Espacio para esquemáticos y PCB |
 | `enclosure/` | Espacio para los modelos de carcasa |
-| `docs/` | [Alcance de la simulación y validación en banco](docs/validacion.md) |
+| `docs/` | [Validación en banco](docs/validacion.md), [visión](docs/vision.md), [seguridad](docs/seguridad.md), [vehículos](docs/vehiculos.md), [contrato v3](docs/contrato-v3.md) y [roadmap con issues](docs/roadmap.md) |
 
 Licencia [MIT](LICENSE).
