@@ -8,7 +8,17 @@ El prototipo emula los **payloads** del servicio OBD-II `01` (datos en vivo). Pa
 | `01 0D` | `41 0D 34` | `A` km/h |
 | `01 05` | `41 05 7E` | `A - 40` °C |
 
-La simulación cubre el intercambio a nivel de aplicación y la salida JSON. El arbitraje CAN, ISO-TP, los tiempos de espera del adaptador y el comportamiento eléctrico requieren validación aparte.
+La simulación cubre el intercambio a nivel de aplicación y la salida JSON. El arbitraje, los tiempos de espera del adaptador y el comportamiento eléctrico requieren validación aparte.
+
+## Protocolo verificado en vehículo objetivo
+
+- **Vehículo:** Chevrolet Aveo Family 2014
+- **Herramienta de referencia:** Autel MaxiCheck MX900
+- **Protocolo detectado:** **EOBD — ISO 14230-4 (KWP2000)** sobre línea K (pin 7 del conector OBD-II)
+- **Implicaciones técnicas:**
+  - Confirmada la viabilidad con adaptadores ELM327 / Vgate iCar Pro (`ATSP0` automático, o `ATSP5` *fast init* / `ATSP4` *5-baud init*).
+  - La cadencia de 1 muestra por segundo (3 PIDs/s) es adecuada para el ancho de banda de KWP2000.
+  - En Fase 3 (PCB propia sin Vgate) se requerirá un transceptor **K-Line** (p. ej. L9637D / MC33290), no solo un transceptor CAN.
 
 La función `telemetry_collect` acepta un `obd_transport_t` para leer los tres PIDs con el mismo decodificador.
 Para usar ELM327, abre la conexión del adaptador y proporciona un `elm327_link_t` cuya función
