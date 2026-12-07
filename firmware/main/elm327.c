@@ -1,4 +1,5 @@
 #include "elm327.h"
+#include "obd_policy.h"
 
 #include <ctype.h>
 #include <stdio.h>
@@ -94,7 +95,12 @@ size_t elm327_request_pid(void *context, uint8_t pid, uint8_t *response, size_t 
     if (!response || capacity == 0) {
         return 0;
     }
-    snprintf(command, sizeof command, "01%02X\r", (unsigned)pid);
+    // Toda solicitud al vehículo pasa por la política antes de enviarse.
+    if (!obd_policy_authorize(OBD_SERVICE_CURRENT_DATA)) {
+        return 0;
+    }
+    snprintf(command, sizeof command, "%02X%02X\r", (unsigned)OBD_SERVICE_CURRENT_DATA,
+             (unsigned)pid);
     if (!exchange_command(context, command, raw, sizeof raw) ||
         elm327_parse_hex_response(raw, response, capacity, &length) != ELM327_OK) {
         return 0;

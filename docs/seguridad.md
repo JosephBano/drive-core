@@ -35,7 +35,9 @@ La capa de transporte **rechaza** cualquier servicio fuera de esta lista antes d
 | `34` / `35` / `36` / `37` | Descarga y carga de memoria (flasheo) | Bloqueado |
 | `3D` | WriteMemoryByAddress | Bloqueado |
 
-Cualquier servicio que no aparezca está bloqueado por defecto. Para ampliar la lista hace falta un cambio explícito en este documento y en su prueba.
+Cualquier servicio que no aparezca está bloqueado por defecto. Para ampliar la lista hace falta un cambio explícito en este documento y en `firmware/main/obd_policy.c`.
+
+La lista se aplica en `obd_policy_authorize()` (`firmware/main/obd_policy.c`), que registra cada rechazo. `tests/obd_policy_test.c` lee esta tabla y comprueba los 256 valores posibles, con y sin la bandera `DRIVECORE_OBD_EXTENDED_SERVICES`, que habilita `19`, `21` y `22` y queda desactivada hasta M4. La prueba también fija a mano los servicios bloqueados, así que no basta con editar la tabla para desbloquear uno.
 
 Si en el futuro se ofrece borrar DTC, sería una acción manual desde la app, con confirmación, motor apagado y registro. Se evaluaría como una decisión aparte, nunca como comportamiento automático.
 

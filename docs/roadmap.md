@@ -16,7 +16,7 @@ Da a `telemetry-v2` un productor real y deja la seguridad en el código.
 
 | | Orden | Issue | Depende de |
 | --- | --- | --- | --- |
-| [ ] | M0.1 | [#5](https://github.com/JosephBano/drive-core/issues/5) Lista de servicios permitidos en el transporte | — |
+| [x] | M0.1 | [#5](https://github.com/JosephBano/drive-core/issues/5) Lista de servicios permitidos en el transporte | — |
 | [ ] | M0.2 | [#6](https://github.com/JosephBano/drive-core/issues/6) Transporte por servicio, no solo modo 01 (continúa #2) | #5 |
 | [ ] | M0.3 | [#7](https://github.com/JosephBano/drive-core/issues/7) Productor v2: DTC 03/07/0A | #6 |
 | [ ] | M0.4 | [#8](https://github.com/JosephBano/drive-core/issues/8) VIN (09) y protocolo detectado (ATDPN) | #6 |
