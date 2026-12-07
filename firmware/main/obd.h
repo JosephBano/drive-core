@@ -5,18 +5,48 @@
 #include <stddef.h>
 #include <stdint.h>
 
+// Bytes de datos que admite una solicitud, además del servicio (trama única).
+#define OBD_MAX_REQUEST_DATA 6
+
+// Identificador de respuesta negativa: 7F <servicio> <NRC>.
+#define OBD_NEGATIVE_RESPONSE 0x7F
+
+typedef enum {
+    OBD_OK = 0,
+    OBD_ERR_ARGUMENT,    // parámetros inválidos; no se envió nada
+    OBD_ERR_REJECTED,    // la política bloqueó el servicio; no se envió nada
+    OBD_ERR_NO_RESPONSE, // el transporte falló o no hubo respuesta
+    OBD_ERR_NEGATIVE,    // respuesta negativa 7F <servicio> <NRC> (NRC en response[2])
+    OBD_ERR_MALFORMED    // respuesta truncada, desbordada o de otro servicio
+} obd_status_t;
+
 typedef struct {
-    // Solicita un PID del modo 01. Devuelve la longitud del payload, o cero si falla.
-    size_t (*request_pid)(void *context, uint8_t pid, uint8_t *response, size_t capacity);
+    // Envía servicio + datos y copia la respuesta de aplicación (sin envoltura de
+    // transporte) en response. Devuelve su longitud, o cero si falla.
+    // No llamar directamente: obd_request() aplica la política antes.
+    size_t (*request)(void *context, uint8_t service, const uint8_t *data, size_t data_len,
+                      uint8_t *response, size_t capacity);
     void *context;
 } obd_transport_t;
+
+// Envía una solicitud si la política la permite y valida la respuesta: positiva
+// (servicio + 0x40) o negativa (7F). *length recibe la longitud de la respuesta
+// para OBD_OK y OBD_ERR_NEGATIVE, y cero en los demás casos.
+obd_status_t obd_request(const obd_transport_t *transport, uint8_t service, const uint8_t *data,
+                         size_t data_len, uint8_t *response, size_t capacity, size_t *length);
+
+// Servicio 01 para un PID; además exige el eco del PID en la respuesta.
+obd_status_t obd_request_pid(const obd_transport_t *transport, uint8_t pid, uint8_t *response,
+                             size_t capacity, size_t *length);
 
 // Payloads de aplicación OBD-II, después de retirar la envoltura de transporte.
 bool obd_decode(uint8_t pid, const uint8_t *response, size_t length, double *value);
 size_t obd_simulate(unsigned step, const uint8_t request[2], uint8_t response[4]);
 
-// Implementación de request_pid cuyo contexto apunta al paso de simulación (unsigned).
-size_t obd_simulated_request_pid(void *context, uint8_t pid, uint8_t *response, size_t capacity);
+// Transporte simulado; el contexto apunta al paso de simulación (unsigned).
+// Responde a los servicios 01 y 03; a los demás, con 7F <servicio> 11.
+size_t obd_simulated_request(void *context, uint8_t service, const uint8_t *data,
+                             size_t data_len, uint8_t *response, size_t capacity);
 
 // Decodifica códigos de avería DTC del servicio OBD-II 03 (respuesta 0x43 ...).
 // Cada DTC se formatea como "P0118" (6 bytes incluyendo '\0').

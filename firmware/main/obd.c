@@ -1,4 +1,5 @@
 #include "obd.h"
+#include "obd_policy.h"
 
 #include <string.h>
 
@@ -9,8 +10,59 @@ enum {
     STORED_DTCS_RESPONSE = 0x43,
     COOLANT = 0x05,
     RPM = 0x0C,
-    SPEED = 0x0D
+    SPEED = 0x0D,
+    POSITIVE_RESPONSE_OFFSET = 0x40,
+    NRC_SERVICE_NOT_SUPPORTED = 0x11,
+    NRC_SUBFUNCTION_NOT_SUPPORTED = 0x12
 };
+
+obd_status_t obd_request(const obd_transport_t *transport, uint8_t service, const uint8_t *data,
+                         size_t data_len, uint8_t *response, size_t capacity, size_t *length)
+{
+    if (length) {
+        *length = 0;
+    }
+    if (!transport || !transport->request || (data_len > 0 && !data) ||
+        data_len > OBD_MAX_REQUEST_DATA || !response || capacity == 0 || !length) {
+        return OBD_ERR_ARGUMENT;
+    }
+    if (!obd_policy_authorize(service)) {
+        return OBD_ERR_REJECTED;
+    }
+
+    size_t received =
+        transport->request(transport->context, service, data, data_len, response, capacity);
+    if (received == 0) {
+        return OBD_ERR_NO_RESPONSE;
+    }
+    if (received > capacity) {
+        return OBD_ERR_MALFORMED;
+    }
+    if (response[0] == OBD_NEGATIVE_RESPONSE) {
+        if (received < 3 || response[1] != service) {
+            return OBD_ERR_MALFORMED;
+        }
+        *length = received;
+        return OBD_ERR_NEGATIVE;
+    }
+    if (response[0] != (uint8_t)(service + POSITIVE_RESPONSE_OFFSET)) {
+        return OBD_ERR_MALFORMED;
+    }
+    *length = received;
+    return OBD_OK;
+}
+
+obd_status_t obd_request_pid(const obd_transport_t *transport, uint8_t pid, uint8_t *response,
+                             size_t capacity, size_t *length)
+{
+    obd_status_t status =
+        obd_request(transport, MODE_CURRENT_DATA, &pid, 1, response, capacity, length);
+    if (status == OBD_OK && (*length < 2 || response[1] != pid)) {
+        *length = 0;
+        return OBD_ERR_MALFORMED;
+    }
+    return status;
+}
 
 bool obd_decode(uint8_t pid, const uint8_t *response, size_t length, double *value)
 {
@@ -67,20 +119,48 @@ size_t obd_simulate(unsigned step, const uint8_t request[2], uint8_t response[4]
     }
 }
 
-size_t obd_simulated_request_pid(void *context, uint8_t pid, uint8_t *response, size_t capacity)
+static size_t negative_response(uint8_t service, uint8_t nrc, uint8_t *response,
+                                size_t capacity)
+{
+    if (capacity < 3) {
+        return 0;
+    }
+    response[0] = OBD_NEGATIVE_RESPONSE;
+    response[1] = service;
+    response[2] = nrc;
+    return 3;
+}
+
+size_t obd_simulated_request(void *context, uint8_t service, const uint8_t *data,
+                             size_t data_len, uint8_t *response, size_t capacity)
 {
     const unsigned *step = context;
-    const uint8_t request[] = {MODE_CURRENT_DATA, pid};
-    uint8_t payload[4];
     if (!step || !response) {
         return 0;
     }
-    size_t length = obd_simulate(*step, request, payload);
-    if (length > capacity) {
-        return 0;
+
+    switch (service) {
+    case MODE_CURRENT_DATA: {
+        if (data_len != 1 || !data) {
+            return negative_response(service, NRC_SUBFUNCTION_NOT_SUPPORTED, response, capacity);
+        }
+        const uint8_t request[] = {MODE_CURRENT_DATA, data[0]};
+        uint8_t payload[4];
+        size_t length = obd_simulate(*step, request, payload);
+        if (length == 0) {
+            return negative_response(service, NRC_SUBFUNCTION_NOT_SUPPORTED, response, capacity);
+        }
+        if (length > capacity) {
+            return 0;
+        }
+        memcpy(response, payload, length);
+        return length;
     }
-    memcpy(response, payload, length);
-    return length;
+    case MODE_STORED_DTCS:
+        return data_len == 0 ? obd_simulate_dtcs(*step, response, capacity) : 0;
+    default:
+        return negative_response(service, NRC_SERVICE_NOT_SUPPORTED, response, capacity);
+    }
 }
 
 int obd_decode_dtcs(const uint8_t *response, size_t length, char out_dtcs[][6], size_t max_dtcs)

@@ -4,7 +4,7 @@
 
 bool telemetry_collect(const obd_transport_t *transport, unsigned sequence, telemetry_sample_t *sample)
 {
-    if (!transport || !transport->request_pid || !sample) {
+    if (!transport || !transport->request || !sample) {
         return false;
     }
 
@@ -13,8 +13,9 @@ bool telemetry_collect(const obd_transport_t *transport, unsigned sequence, tele
 
     for (size_t i = 0; i < sizeof pids; ++i) {
         uint8_t response[4];
-        size_t length = transport->request_pid(transport->context, pids[i], response, sizeof response);
-        if (length > sizeof response || !obd_decode(pids[i], response, length, &values[i])) {
+        size_t length;
+        if (obd_request_pid(transport, pids[i], response, sizeof response, &length) != OBD_OK ||
+            !obd_decode(pids[i], response, length, &values[i])) {
             return false;
         }
     }
@@ -28,7 +29,7 @@ bool telemetry_collect(const obd_transport_t *transport, unsigned sequence, tele
 
 bool telemetry_collect_simulated(unsigned step, telemetry_sample_t *sample)
 {
-    const obd_transport_t transport = {obd_simulated_request_pid, &step};
+    const obd_transport_t transport = {obd_simulated_request, &step};
     return telemetry_collect(&transport, step, sample);
 }
 

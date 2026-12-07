@@ -13,8 +13,6 @@
 #define DRIVECORE_OBD_EXTENDED_SERVICES 0
 #endif
 
-#define OBD_SERVICE_CURRENT_DATA 0x01
-
 // true solo si el servicio está en la lista permitida; todo lo demás se rechaza.
 bool obd_service_allowed(uint8_t service);
 

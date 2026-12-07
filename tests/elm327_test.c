@@ -1,12 +1,99 @@
 #include "elm327.h"
 #include "obd.h"
+#include "obd_policy.h"
 
 #include <assert.h>
 #include <math.h>
+#include <stdio.h>
 #include <string.h>
+
+// Enlace falso: espera un comando concreto (o ninguno) y devuelve una respuesta fija.
+typedef struct {
+    const char *expected;
+    const char *reply;
+    unsigned calls;
+} link_mock_t;
+
+static bool mock_exchange(void *context, const char *command, char *response, size_t capacity)
+{
+    link_mock_t *mock = context;
+    ++mock->calls;
+    assert(mock->expected != NULL); // un servicio bloqueado nunca debe llegar aquí
+    assert(strcmp(command, mock->expected) == 0);
+    int written = snprintf(response, capacity, "%s", mock->reply);
+    return written >= 0 && (size_t)written < capacity;
+}
+
+static void check_request_command(uint8_t service, const uint8_t *data, size_t data_len,
+                                  const char *expected, const char *reply, size_t reply_len)
+{
+    link_mock_t mock = {expected, reply, 0};
+    elm327_link_t link = {mock_exchange, &mock};
+    uint8_t response[16];
+    assert(elm327_request(&link, service, data, data_len, response, sizeof response) ==
+           reply_len);
+    assert(mock.calls == 1);
+}
+
+static void check_transport(void)
+{
+    const uint8_t rpm = 0x0C;
+    const uint8_t vin = 0x02;
+    check_request_command(0x01, &rpm, 1, "010C\r", "41 0C 1A F8\r>", 4);
+    check_request_command(0x03, NULL, 0, "03\r", "43 01 18 00 00 00 00\r>", 7);
+    check_request_command(0x09, &vin, 1, "0902\r", "49 02 01 00\r>", 4);
+    check_request_command(0x01, &rpm, 1, "010C\r", "NO DATA\r>", 0);
+
+    // La respuesta negativa llega intacta a obd_request, que la clasifica.
+    link_mock_t negative = {"01A6\r", "7F 01 12\r>", 0};
+    elm327_link_t negative_link = {mock_exchange, &negative};
+    const obd_transport_t transport = {elm327_request, &negative_link};
+    const uint8_t odometer = 0xA6;
+    uint8_t response[8];
+    size_t length = 0;
+    assert(obd_request(&transport, 0x01, &odometer, 1, response, sizeof response, &length) ==
+           OBD_ERR_NEGATIVE);
+    assert(length == 3 && response[2] == 0x12);
+
+    // Demasiados datos para una trama: no se envía.
+    const uint8_t too_long[OBD_MAX_REQUEST_DATA + 1] = {0};
+    link_mock_t untouched = {NULL, NULL, 0};
+    elm327_link_t untouched_link = {mock_exchange, &untouched};
+    assert(elm327_request(&untouched_link, 0x01, too_long, sizeof too_long, response,
+                          sizeof response) == 0);
+    assert(untouched.calls == 0);
+}
+
+// Ningún servicio bloqueado (en particular 04, borrar DTC) llega al exchange del ELM327,
+// ni a través de obd_request ni llamando al transporte directamente.
+static void check_blocked_services(void)
+{
+    link_mock_t mock = {NULL, NULL, 0};
+    elm327_link_t link = {mock_exchange, &mock};
+    const obd_transport_t transport = {elm327_request, &link};
+    uint8_t response[8];
+    size_t length;
+
+    assert(obd_request(&transport, 0x04, NULL, 0, response, sizeof response, &length) ==
+           OBD_ERR_REJECTED);
+    assert(elm327_request(&link, 0x04, NULL, 0, response, sizeof response) == 0);
+
+    for (unsigned service = 0; service < 256; ++service) {
+        if (obd_service_allowed((uint8_t)service)) {
+            continue;
+        }
+        assert(obd_request(&transport, (uint8_t)service, NULL, 0, response, sizeof response,
+                           &length) == OBD_ERR_REJECTED);
+        assert(elm327_request(&link, (uint8_t)service, NULL, 0, response, sizeof response) == 0);
+    }
+    assert(mock.calls == 0);
+}
 
 int main(void)
 {
+    check_transport();
+    check_blocked_services();
+
     uint8_t bytes[16];
     size_t len = 0;
 

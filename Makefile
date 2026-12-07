@@ -3,12 +3,17 @@ PYTHON ?= python3
 CFLAGS ?= -std=c11 -Wall -Wextra -Werror -pedantic
 CORE := firmware/main
 BIN := build/host
+# obd.c aplica la política de servicios: todo lo que lo enlaza necesita obd_policy.
+POLICY := $(CORE)/obd_policy.c $(CORE)/obd_policy.h
+# Para pruebas que recorren los 256 servicios sin llenar la salida de rechazos.
+QUIET_POLICY := -DDRIVECORE_OBD_POLICY_SILENT
 
 .PHONY: test test-contracts test-mobile simulate live-rfcomm
 
-test: $(BIN)/alerts_test $(BIN)/obd_test $(BIN)/obd_policy_test $(BIN)/obd_policy_extended_test $(BIN)/gnss_test $(BIN)/elm327_test $(BIN)/telemetry_test $(BIN)/sync_proto_test $(BIN)/simulate
+test: $(BIN)/alerts_test $(BIN)/obd_test $(BIN)/obd_request_test $(BIN)/obd_policy_test $(BIN)/obd_policy_extended_test $(BIN)/gnss_test $(BIN)/elm327_test $(BIN)/telemetry_test $(BIN)/sync_proto_test $(BIN)/simulate
 	$(BIN)/alerts_test
 	$(BIN)/obd_test
+	$(BIN)/obd_request_test
 	$(BIN)/obd_policy_test
 	$(BIN)/obd_policy_extended_test
 	$(BIN)/gnss_test
@@ -32,11 +37,13 @@ simulate: $(BIN)/simulate
 $(BIN)/alerts_test: tests/alerts_test.c $(CORE)/alerts.c $(CORE)/alerts.h | $(BIN)
 	$(CC) $(CFLAGS) -I$(CORE) $(filter %.c,$^) -o $@
 
-$(BIN)/obd_test: tests/obd_test.c $(CORE)/obd.c $(CORE)/obd.h | $(BIN)
+$(BIN)/obd_test: tests/obd_test.c $(CORE)/obd.c $(CORE)/obd.h $(POLICY) | $(BIN)
 	$(CC) $(CFLAGS) -I$(CORE) $(filter %.c,$^) -lm -o $@
 
+$(BIN)/obd_request_test: tests/obd_request_test.c $(CORE)/obd.c $(CORE)/obd.h $(POLICY) | $(BIN)
+	$(CC) $(CFLAGS) $(QUIET_POLICY) -I$(CORE) $(filter %.c,$^) -o $@
+
 # La prueba lee docs/seguridad.md: se recompila si cambia la tabla.
-POLICY := $(CORE)/obd_policy.c $(CORE)/obd_policy.h
 
 $(BIN)/obd_policy_test: tests/obd_policy_test.c $(POLICY) docs/seguridad.md | $(BIN)
 	$(CC) $(CFLAGS) -I$(CORE) $(filter %.c,$^) -o $@
@@ -48,7 +55,7 @@ $(BIN)/gnss_test: tests/gnss_test.c $(CORE)/gnss.c $(CORE)/gnss.h | $(BIN)
 	$(CC) $(CFLAGS) -I$(CORE) $(filter %.c,$^) -lm -o $@
 
 $(BIN)/elm327_test: tests/elm327_test.c $(CORE)/elm327.c $(CORE)/elm327.h $(CORE)/obd.c $(CORE)/obd.h $(POLICY) | $(BIN)
-	$(CC) $(CFLAGS) -I$(CORE) $(filter %.c,$^) -lm -o $@
+	$(CC) $(CFLAGS) $(QUIET_POLICY) -I$(CORE) $(filter %.c,$^) -lm -o $@
 
 $(BIN)/telemetry_test: tests/telemetry_test.c $(addprefix $(CORE)/,telemetry.c telemetry.h elm327.c elm327.h obd.c obd.h) $(POLICY) | $(BIN)
 	$(CC) $(CFLAGS) -I$(CORE) $(filter %.c,$^) -o $@
@@ -56,7 +63,7 @@ $(BIN)/telemetry_test: tests/telemetry_test.c $(addprefix $(CORE)/,telemetry.c t
 $(BIN)/sync_proto_test: tests/sync_proto_test.c $(CORE)/sync_proto.c $(CORE)/sync_proto.h | $(BIN)
 	$(CC) $(CFLAGS) -I$(CORE) $(filter %.c,$^) -o $@
 
-$(BIN)/simulate: tests/simulate.c $(CORE)/obd.c $(CORE)/telemetry.c $(CORE)/obd.h $(CORE)/telemetry.h | $(BIN)
+$(BIN)/simulate: tests/simulate.c $(CORE)/obd.c $(CORE)/telemetry.c $(CORE)/obd.h $(CORE)/telemetry.h $(POLICY) | $(BIN)
 	$(CC) $(CFLAGS) -I$(CORE) $(filter %.c,$^) -o $@
 
 $(BIN)/simulate_status: tests/simulate_status.c $(CORE)/sync_proto.c $(CORE)/sync_proto.h | $(BIN)

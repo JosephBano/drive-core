@@ -44,7 +44,7 @@ static void check_elm327(void)
     };
     script_t script = {exchanges, sizeof exchanges / sizeof exchanges[0], 0};
     elm327_link_t link = {exchange, &script};
-    const obd_transport_t transport = {elm327_request_pid, &link};
+    const obd_transport_t transport = {elm327_request, &link};
     telemetry_sample_t sample;
 
     assert(elm327_initialize(&link));
@@ -64,7 +64,7 @@ static void check_failed_sample(const char *response)
     };
     script_t script = {exchanges, sizeof exchanges / sizeof exchanges[0], 0};
     elm327_link_t link = {exchange, &script};
-    const obd_transport_t transport = {elm327_request_pid, &link};
+    const obd_transport_t transport = {elm327_request, &link};
     telemetry_sample_t sample = {7, 800.0, 0.0, 70.0};
 
     assert(!telemetry_collect(&transport, 8, &sample));
@@ -89,7 +89,7 @@ static void check_rejected_initialization(void)
 int main(void)
 {
     unsigned step = 3;
-    const obd_transport_t simulated = {obd_simulated_request_pid, &step};
+    const obd_transport_t simulated = {obd_simulated_request, &step};
     telemetry_sample_t sample;
     assert(telemetry_collect(&simulated, step, &sample));
     assert(sample.sequence == 3 && sample.rpm == 1400.0);
@@ -103,5 +103,6 @@ int main(void)
     check_failed_sample("41057E\r>");
     check_failed_sample("410D\r>");
     check_failed_sample("410D34\r410D38\r>");
+    check_failed_sample("7F0112\r>");
     return 0;
 }

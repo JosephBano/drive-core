@@ -31,8 +31,11 @@ typedef struct {
 // Configura una conexión ELM327 abierta, desactivando el eco y las cabeceras.
 bool elm327_initialize(const elm327_link_t *link);
 
-// Implementación de request_pid. El contexto apunta a un elm327_link_t inicializado.
-size_t elm327_request_pid(void *context, uint8_t pid, uint8_t *response, size_t capacity);
+// Implementación de obd_transport_t.request. El contexto apunta a un elm327_link_t
+// inicializado. Arma el comando hex con el servicio y los datos; también consulta la
+// política, por si alguien llama al transporte sin pasar por obd_request().
+size_t elm327_request(void *context, uint8_t service, const uint8_t *data, size_t data_len,
+                      uint8_t *response, size_t capacity);
 
 // Extrae el payload OBD-II de una respuesta ASCII sin eco del comando.
 // Admite espacios, separadores CR/LF y el prompt '>'.

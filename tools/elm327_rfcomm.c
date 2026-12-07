@@ -413,7 +413,7 @@ int main(int argc, char **argv)
         fprintf(stderr, "Voltaje:   %s\n", clean);
     }
 
-    const obd_transport_t transport = {elm327_request_pid, &link};
+    const obd_transport_t transport = {elm327_request, &link};
     bool protocol_logged = false;
     unsigned seq = 0;
 

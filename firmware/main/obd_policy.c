@@ -4,6 +4,9 @@
 #include "esp_log.h"
 #define LOG_REJECTED(service) \
     ESP_LOGW("obd_policy", "servicio 0x%02X bloqueado por la política", (unsigned)(service))
+#elif defined(DRIVECORE_OBD_POLICY_SILENT)
+// Pruebas que recorren los 256 servicios: el rechazo se sigue contando.
+#define LOG_REJECTED(service) ((void)(service))
 #else
 #include <stdio.h>
 #define LOG_REJECTED(service) \

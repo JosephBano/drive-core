@@ -18,6 +18,13 @@ Los protocolos "esperados" son hipótesis. Se confirman con `ATDPN`, con un esc�
 
 **Aveo 2014.** No tiene gateway: el puerto llega directo a la ECU por línea K. En el ELM327, `ATSP5` (fast init) reduce el tiempo de conexión frente a `ATSP0`. Para la PCB propia hace falta un transceptor de línea K (L9637D o MC33290).
 
+Observado con DriveCore el 2026-12-07 (ELM327 v2.3 por Bluetooth, motor en ralentí):
+
+- `01 00` → `41 00 BE 3E B8 11`; `09 00` → `49 00 01 FC 00 00 00` (infotypes 01–06).
+- `03` y `07` responden `43`/`47` con relleno `00`: sin DTC almacenados ni pendientes.
+- Un PID no soportado (`01 A6`, odómetro) devuelve la respuesta negativa `7F 01 12`.
+- Con `ATSP0`, la primera solicitud tarda más de 5 s (búsqueda de protocolo y *init* de KWP); ver M0.5.
+
 **Tiida 2011.** Si confirma CAN, es el primer vehículo donde probar: TWAI más un transceptor SN65HVD230 en modo listen-only, una captura de 30 segundos y su decodificación con cantools. Si el puerto muestra tráfico difundido, es candidato para evaluar DBC de OpenDBC.
 
 **Picanto 2022.** La lectura legislada debe funcionar a través del gateway. OpenDBC tiene DBC genéricos de Hyundai/Kia, pero el tráfico difundido probablemente no llegue al puerto OBD, así que la captura lo confirma o lo descarta. Los parámetros ampliados se buscarían con `0x22` hacia direcciones físicas (ECU de motor en `7E0`/`7E8`).

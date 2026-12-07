@@ -1,4 +1,5 @@
 #include "elm327.h"
+#include "obd.h"
 #include "obd_policy.h"
 
 #include <ctype.h>
@@ -87,20 +88,29 @@ bool elm327_initialize(const elm327_link_t *link)
     return true;
 }
 
-size_t elm327_request_pid(void *context, uint8_t pid, uint8_t *response, size_t capacity)
+size_t elm327_request(void *context, uint8_t service, const uint8_t *data, size_t data_len,
+                      uint8_t *response, size_t capacity)
 {
-    char command[6];
+    // Servicio + datos en hex, CR y NUL.
+    char command[2 * (1 + OBD_MAX_REQUEST_DATA) + 2];
     char raw[128] = {0};
     size_t length;
-    if (!response || capacity == 0) {
+    if (!response || capacity == 0 || data_len > OBD_MAX_REQUEST_DATA ||
+        (data_len > 0 && !data)) {
         return 0;
     }
     // Toda solicitud al vehículo pasa por la política antes de enviarse.
-    if (!obd_policy_authorize(OBD_SERVICE_CURRENT_DATA)) {
+    if (!obd_policy_authorize(service)) {
         return 0;
     }
-    snprintf(command, sizeof command, "%02X%02X\r", (unsigned)OBD_SERVICE_CURRENT_DATA,
-             (unsigned)pid);
+
+    size_t pos = 0;
+    pos += (size_t)snprintf(command, sizeof command, "%02X", (unsigned)service);
+    for (size_t i = 0; i < data_len; ++i) {
+        pos += (size_t)snprintf(command + pos, sizeof command - pos, "%02X", (unsigned)data[i]);
+    }
+    snprintf(command + pos, sizeof command - pos, "\r");
+
     if (!exchange_command(context, command, raw, sizeof raw) ||
         elm327_parse_hex_response(raw, response, capacity, &length) != ELM327_OK) {
         return 0;
