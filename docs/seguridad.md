@@ -50,7 +50,7 @@ Si en el futuro se ofrece borrar DTC, sería una acción manual desde la app, co
 
 ## Reposo y batería
 
-- Con el motor apagado (voltaje bajo el umbral configurado, p. ej. < 13,0 V durante N segundos, o una serie de solicitudes sin respuesta), DriveCore **deja de consultar** para que los módulos puedan dormirse.
+- Con el motor apagado (una serie de solicitudes sin respuesta **y** voltaje bajo el umbral configurado, p. ej. < 13,0 V durante N segundos), DriveCore **deja de consultar** para que los módulos puedan dormirse. El voltaje no basta por sí solo: con el motor en ralentí y cargas como el desempañador o las luces puede bajar de 12 V (ver [vehiculos.md](vehiculos.md)).
 - El dispositivo entra en bajo consumo y sigue registrando solo lo que no despierta al vehículo (GNSS opcional).
 - El objetivo de consumo en reposo se medirá y documentará en la Fase 3.
 
