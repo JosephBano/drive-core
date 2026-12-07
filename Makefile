@@ -4,7 +4,7 @@ CFLAGS ?= -std=c11 -Wall -Wextra -Werror -pedantic
 CORE := firmware/main
 BIN := build/host
 
-.PHONY: test test-contracts test-mobile simulate
+.PHONY: test test-contracts test-mobile simulate live-rfcomm
 
 test: $(BIN)/alerts_test $(BIN)/obd_test $(BIN)/gnss_test $(BIN)/elm327_test $(BIN)/telemetry_test $(BIN)/sync_proto_test $(BIN)/simulate
 	$(BIN)/alerts_test
@@ -50,6 +50,14 @@ $(BIN)/simulate: tests/simulate.c $(CORE)/obd.c $(CORE)/telemetry.c $(CORE)/obd.
 
 $(BIN)/simulate_status: tests/simulate_status.c $(CORE)/sync_proto.c $(CORE)/sync_proto.h | $(BIN)
 	$(CC) $(CFLAGS) -I$(CORE) $(filter %.c,$^) -o $@
+
+$(BIN)/elm327_rfcomm: tools/elm327_rfcomm.c $(addprefix $(CORE)/,elm327.c elm327.h obd.c obd.h telemetry.c telemetry.h) | $(BIN)
+	$(CC) $(CFLAGS) -I$(CORE) $(filter %.c,$^) -o $@
+
+MAC ?=
+SAMPLES ?= 10
+live-rfcomm: $(BIN)/elm327_rfcomm
+	@$(BIN)/elm327_rfcomm --mac "$(MAC)" --samples "$(SAMPLES)"
 
 $(BIN):
 	mkdir -p $@
