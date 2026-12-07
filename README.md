@@ -31,9 +31,10 @@ python -m pip install -r tests/requirements.txt
 make test test-contracts test-mobile PYTHON=python
 ```
 
-La validación de contratos usa la telemetría v1 y el estado v1 que generan los serializadores C.
-Para telemetría v2 se usan muestras de prueba hasta que exista un productor. El esquema SQLite
-se prueba en memoria con claves foráneas activadas.
+La validación de contratos usa la telemetría v1 y v2 y el estado v1 que generan los serializadores
+C, además de las muestras de `tests/fixtures/`. `make simulate TELEMETRY_VERSION=2` emite v2 con
+GNSS simulado y DTC leídos por el servicio 03. El esquema SQLite se prueba en memoria con claves
+foráneas activadas.
 
 ## Simular un ESP32 en el navegador
 

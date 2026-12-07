@@ -1,6 +1,7 @@
 #ifndef DRIVECORE_TELEMETRY_H
 #define DRIVECORE_TELEMETRY_H
 
+#include "gnss.h"
 #include "obd.h"
 
 typedef struct {
@@ -18,6 +19,15 @@ bool telemetry_collect_simulated(unsigned step, telemetry_sample_t *sample);
 
 // Serializa una muestra simulada según el contrato telemetry-v1, sin salto de línea.
 int telemetry_format_json(const telemetry_sample_t *sample, char *buffer, size_t size);
+
+// Serializa una muestra según telemetry-v2, sin salto de línea. source es "simulated"
+// u "obd2"; gnss NULL equivale a {"valid":false}. dtcs apunta al primero de dtc_count
+// códigos de un arreglo char [n][6] (p. ej. dtc_list_t.codes[0]): los almacenados (03).
+// Devuelve la longitud completa como snprintf (el buffer puede ser NULL con size 0),
+// o -1 si los argumentos no cumplen el contrato.
+int telemetry_format_json_v2(const telemetry_sample_t *sample, const char *source,
+                             const gnss_fix_t *gnss, const char *dtcs, size_t dtc_count,
+                             char *buffer, size_t size);
 
 // Genera y serializa una muestra simulada. Devuelve false si no cabe en buffer.
 bool telemetry_format_simulated(unsigned step, char *buffer, size_t size);

@@ -93,7 +93,8 @@ size_t elm327_request(void *context, uint8_t service, const uint8_t *data, size_
 {
     // Servicio + datos en hex, CR y NUL.
     char command[2 * (1 + OBD_MAX_REQUEST_DATA) + 2];
-    char raw[128] = {0};
+    // Cabe una respuesta multimarco de unos 100 bytes (DTC de varias ECU, VIN).
+    char raw[256] = {0};
     size_t length;
     if (!response || capacity == 0 || data_len > OBD_MAX_REQUEST_DATA ||
         (data_len > 0 && !data)) {
@@ -153,6 +154,9 @@ elm327_status_t elm327_parse_hex_response(const char *raw,
     const char *p = raw;
     size_t count = 0;
     int pending_hi = -1;
+    // CAN multimarco (ISO-TP) con ATH0: "014" (total de bytes en hex) y marcos "N:".
+    long multiframe_total = -1;
+    unsigned next_frame = 0;
 
     while (*p != '\0') {
         // Encontrar el final de la línea actual
@@ -188,6 +192,26 @@ elm327_status_t elm327_parse_hex_response(const char *raw,
             continue;
         }
 
+        if (len == 3 && count == 0 && multiframe_total < 0 && hex_value(line_start[0]) >= 0 &&
+            hex_value(line_start[1]) >= 0 && hex_value(line_start[2]) >= 0) {
+            multiframe_total = (hex_value(line_start[0]) << 8) |
+                               (hex_value(line_start[1]) << 4) | hex_value(line_start[2]);
+            if ((size_t)multiframe_total > max_bytes) {
+                return ELM327_ERR_OVERFLOW;
+            }
+            continue;
+        }
+        if (len >= 2 && line_start[1] == ':') {
+            // Marco numerado: exige la cabecera y la secuencia 0..F, 0..F...
+            if (multiframe_total < 0 || hex_value(line_start[0]) != (int)(next_frame % 16)) {
+                return ELM327_ERR_FORMAT;
+            }
+            ++next_frame;
+            line_start += 2;
+        } else if (multiframe_total >= 0) {
+            return ELM327_ERR_FORMAT;
+        }
+
         for (const char *c = line_start; c < line_end; ++c) {
             if (isspace((unsigned char)*c)) {
                 if (pending_hi >= 0) {
@@ -201,6 +225,8 @@ elm327_status_t elm327_parse_hex_response(const char *raw,
             }
             if (pending_hi < 0) {
                 pending_hi = nib;
+            } else if (multiframe_total >= 0 && count >= (size_t)multiframe_total) {
+                pending_hi = -1; // relleno del último marco
             } else {
                 if (count >= max_bytes) {
                     return ELM327_ERR_OVERFLOW;
@@ -215,6 +241,9 @@ elm327_status_t elm327_parse_hex_response(const char *raw,
         }
     }
 
+    if (multiframe_total >= 0 && (next_frame == 0 || count < (size_t)multiframe_total)) {
+        return ELM327_ERR_FORMAT;
+    }
     if (count == 0) {
         return ELM327_ERR_EMPTY;
     }

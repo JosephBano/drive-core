@@ -1,4 +1,5 @@
 #include "elm327.h"
+#include "gnss.h"
 #include "telemetry.h"
 
 #include <assert.h>
@@ -86,8 +87,48 @@ static void check_rejected_initialization(void)
     assert(script.next == script.count);
 }
 
+static void check_v2_format(void)
+{
+    const telemetry_sample_t sample = {42, 2600.0, 48.0, 85.0};
+    const gnss_fix_t fix = {true, 4.711, -74.0721, 47.5};
+    const gnss_fix_t no_fix = {false, 1.0, 2.0, 3.0};
+    const char dtcs[][6] = {"P0118", "P0133", "U0100"};
+    char line[320];
+
+    int written = telemetry_format_json_v2(&sample, "obd2", &fix, dtcs[0], 3, line, sizeof line);
+    assert(written > 0 && (size_t)written < sizeof line);
+    assert(strcmp(line,
+                  "{\"version\":2,\"source\":\"obd2\",\"sequence\":42,\"rpm\":2600.00,"
+                  "\"speed_kmh\":48,\"coolant_c\":85,"
+                  "\"gnss\":{\"valid\":true,\"lat\":4.711000,\"lon\":-74.072100,\"speed_kmh\":47.5},"
+                  "\"dtcs\":[\"P0118\",\"P0133\",\"U0100\"]}") == 0);
+
+    // Sin GNSS ni DTC: valid:false sin coordenadas y lista vacía.
+    written = telemetry_format_json_v2(&sample, "simulated", &no_fix, NULL, 0, line, sizeof line);
+    assert(written > 0);
+    assert(strstr(line, "\"source\":\"simulated\"") != NULL);
+    assert(strstr(line, "\"gnss\":{\"valid\":false},\"dtcs\":[]}") != NULL);
+    char same[320];
+    assert(telemetry_format_json_v2(&sample, "simulated", NULL, NULL, 0, same, sizeof same) ==
+           written);
+    assert(strcmp(line, same) == 0);
+
+    // Como snprintf: devuelve la longitud necesaria aunque el buffer sea corto.
+    char small[40];
+    int needed = telemetry_format_json_v2(&sample, "obd2", &fix, dtcs[0], 3, small, sizeof small);
+    assert(needed > (int)sizeof small);
+    assert(strlen(small) == sizeof small - 1);
+    assert(telemetry_format_json_v2(&sample, "obd2", &fix, dtcs[0], 3, NULL, 0) == needed);
+
+    // Origen fuera del contrato, muestra o DTC ausentes: error.
+    assert(telemetry_format_json_v2(&sample, "gps", NULL, NULL, 0, line, sizeof line) == -1);
+    assert(telemetry_format_json_v2(NULL, "obd2", NULL, NULL, 0, line, sizeof line) == -1);
+    assert(telemetry_format_json_v2(&sample, "obd2", NULL, NULL, 2, line, sizeof line) == -1);
+}
+
 int main(void)
 {
+    check_v2_format();
     unsigned step = 3;
     const obd_transport_t simulated = {obd_simulated_request, &step};
     telemetry_sample_t sample;

@@ -1,5 +1,6 @@
 #define _POSIX_C_SOURCE 200809L
 
+#include "dtc_monitor.h"
 #include "elm327.h"
 #include "telemetry.h"
 
@@ -45,7 +46,9 @@ enum {
     DEFAULT_CHANNEL = 1,
     DEFAULT_SAMPLES = 10,
     DEFAULT_INTERVAL_MS = 1000,
-    DEFAULT_TIMEOUT_MS = 10000
+    DEFAULT_TIMEOUT_MS = 10000,
+    DEFAULT_DTC_INTERVAL_MS = 60000,
+    DTC_RETRY_MS = 5000
 };
 
 static volatile sig_atomic_t g_stop = 0;
@@ -305,9 +308,37 @@ static void print_usage(const char *prog)
             "  --samples <N>         Número de muestras (0 = continuo hasta Ctrl+C; por defecto: %d)\n"
             "  --interval-ms <ms>    Periodo mínimo entre muestras (por defecto: %d)\n"
             "  --timeout-ms <ms>     Timeout por comando AT/OBD (por defecto: %d)\n"
+            "  --dtc-interval-ms <ms> Periodo de lectura de DTC 03/07/0A (por defecto: %d)\n"
             "  --verbose             Imprime intercambios TX/RX en stderr\n"
             "  --help                Muestra esta ayuda\n",
-            prog, DEFAULT_CHANNEL, DEFAULT_SAMPLES, DEFAULT_INTERVAL_MS, DEFAULT_TIMEOUT_MS);
+            prog, DEFAULT_CHANNEL, DEFAULT_SAMPLES, DEFAULT_INTERVAL_MS, DEFAULT_TIMEOUT_MS,
+            DEFAULT_DTC_INTERVAL_MS);
+}
+
+static void log_dtc_list(const char *label, const dtc_list_t *list)
+{
+    fprintf(stderr, "DTC %-17s ", label);
+    switch (list->state) {
+    case DTC_LIST_UNKNOWN:
+        fprintf(stderr, "sin respuesta\n");
+        return;
+    case DTC_LIST_UNSUPPORTED:
+        fprintf(stderr, "no soportado\n");
+        return;
+    case DTC_LIST_OK:
+        break;
+    }
+    if (list->total == 0) {
+        fprintf(stderr, "ninguno\n");
+        return;
+    }
+    for (size_t i = 0; i < list->count; ++i) {
+        fprintf(stderr, "%s%s", i > 0 ? " " : "", list->codes[i]);
+    }
+    if (list->total > list->count) {
+        fprintf(stderr, " (+%zu)", list->total - list->count);
+    }
+    fprintf(stderr, "\n");
 }
 
 int main(int argc, char **argv)
@@ -317,6 +348,7 @@ int main(int argc, char **argv)
     unsigned long samples = DEFAULT_SAMPLES;
     unsigned long interval_ms = DEFAULT_INTERVAL_MS;
     unsigned long timeout_ms = DEFAULT_TIMEOUT_MS;
+    unsigned long dtc_interval_ms = DEFAULT_DTC_INTERVAL_MS;
     bool verbose = false;
 
     for (int i = 1; i < argc; ++i) {
@@ -343,6 +375,11 @@ int main(int argc, char **argv)
         } else if (strcmp(argv[i], "--timeout-ms") == 0 && i + 1 < argc) {
             if (!parse_uint_arg(argv[++i], &timeout_ms) || timeout_ms < 200) {
                 fprintf(stderr, "Error: --timeout-ms debe ser >= 200.\n");
+                return 2;
+            }
+        } else if (strcmp(argv[i], "--dtc-interval-ms") == 0 && i + 1 < argc) {
+            if (!parse_uint_arg(argv[++i], &dtc_interval_ms) || dtc_interval_ms < 1000) {
+                fprintf(stderr, "Error: --dtc-interval-ms debe ser >= 1000.\n");
                 return 2;
             }
         } else if (strcmp(argv[i], "--verbose") == 0) {
@@ -416,6 +453,8 @@ int main(int argc, char **argv)
     const obd_transport_t transport = {elm327_request, &link};
     bool protocol_logged = false;
     unsigned seq = 0;
+    dtc_monitor_t dtc_monitor;
+    dtc_monitor_init(&dtc_monitor, (uint32_t)dtc_interval_ms, DTC_RETRY_MS);
 
     while (!g_stop && (samples == 0 || seq < samples)) {
         uint64_t cycle_start = monotonic_ms();
@@ -438,12 +477,21 @@ int main(int argc, char **argv)
             protocol_logged = true;
         }
 
-        // Formato compatible con contracts/telemetry-v2.schema.json (source: "obd2").
-        printf("{\"version\":2,\"source\":\"obd2\",\"sequence\":%u,"
-               "\"rpm\":%.2f,\"speed_kmh\":%.0f,\"coolant_c\":%.0f,"
-               "\"gnss\":{\"valid\":false},\"dtcs\":[]}\n",
-               sample.sequence, sample.rpm, sample.speed_kmh, sample.coolant_c);
-        fflush(stdout);
+        // DTC al iniciar y luego cada --dtc-interval-ms, no en cada muestra.
+        if (dtc_monitor_poll(&dtc_monitor, &transport, (uint32_t)monotonic_ms())) {
+            log_dtc_list("almacenados (03)", &dtc_monitor.stored);
+            log_dtc_list("pendientes (07)", &dtc_monitor.pending);
+            log_dtc_list("permanentes (0A)", &dtc_monitor.permanent);
+        }
+
+        // contracts/telemetry-v2.schema.json con el serializador del firmware.
+        char line[512];
+        int written = telemetry_format_json_v2(&sample, "obd2", NULL, dtc_monitor.stored.codes[0],
+                                               dtc_monitor.stored.count, line, sizeof line);
+        if (written > 0 && (size_t)written < sizeof line) {
+            puts(line);
+            fflush(stdout);
+        }
 
         ++seq;
         if (samples == 0 || seq < samples) {

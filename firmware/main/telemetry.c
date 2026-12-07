@@ -1,6 +1,8 @@
 #include "telemetry.h"
 
+#include <stdarg.h>
 #include <stdio.h>
+#include <string.h>
 
 bool telemetry_collect(const obd_transport_t *transport, unsigned sequence, telemetry_sample_t *sample)
 {
@@ -43,6 +45,48 @@ int telemetry_format_json(const telemetry_sample_t *sample, char *buffer, size_t
                     "{\"version\":1,\"source\":\"simulated\",\"sequence\":%u,"
                     "\"rpm\":%.2f,\"speed_kmh\":%.0f,\"coolant_c\":%.0f}",
                     sample->sequence, sample->rpm, sample->speed_kmh, sample->coolant_c);
+}
+
+// Añade texto como snprintf y acumula la longitud total aunque no quepa.
+static void append(char *buffer, size_t size, size_t *pos, const char *format, ...)
+{
+    va_list args;
+    va_start(args, format);
+    char *dest = buffer && *pos < size ? buffer + *pos : NULL;
+    int written = vsnprintf(dest, dest ? size - *pos : 0, format, args);
+    va_end(args);
+    if (written > 0) {
+        *pos += (size_t)written;
+    }
+}
+
+int telemetry_format_json_v2(const telemetry_sample_t *sample, const char *source,
+                             const gnss_fix_t *gnss, const char *dtcs, size_t dtc_count,
+                             char *buffer, size_t size)
+{
+    if (!sample || !source || (strcmp(source, "simulated") != 0 && strcmp(source, "obd2") != 0) ||
+        (dtc_count > 0 && !dtcs) || (!buffer && size > 0)) {
+        return -1;
+    }
+
+    size_t pos = 0;
+    append(buffer, size, &pos,
+           "{\"version\":2,\"source\":\"%s\",\"sequence\":%u,"
+           "\"rpm\":%.2f,\"speed_kmh\":%.0f,\"coolant_c\":%.0f,\"gnss\":",
+           source, sample->sequence, sample->rpm, sample->speed_kmh, sample->coolant_c);
+    if (gnss && gnss->valid) {
+        append(buffer, size, &pos,
+               "{\"valid\":true,\"lat\":%.6f,\"lon\":%.6f,\"speed_kmh\":%.1f}",
+               gnss->latitude, gnss->longitude, gnss->speed_kmh);
+    } else {
+        append(buffer, size, &pos, "{\"valid\":false}");
+    }
+    append(buffer, size, &pos, ",\"dtcs\":[");
+    for (size_t i = 0; i < dtc_count; ++i) {
+        append(buffer, size, &pos, "%s\"%.5s\"", i > 0 ? "," : "", dtcs + 6 * i);
+    }
+    append(buffer, size, &pos, "]}");
+    return (int)pos;
 }
 
 bool telemetry_format_simulated(unsigned step, char *buffer, size_t size)

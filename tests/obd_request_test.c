@@ -194,7 +194,7 @@ static void check_simulated(void)
 
     char dtcs[2][6];
     assert(obd_request(&transport, 0x03, NULL, 0, response, sizeof response, &length) == OBD_OK);
-    assert(obd_decode_dtcs(response, length, dtcs, 2) == 1 && strcmp(dtcs[0], "P0118") == 0);
+    assert(obd_decode_dtcs(response, length, dtcs, 2) == 3 && strcmp(dtcs[0], "P0118") == 0);
 
     // Servicio permitido que el simulador no implementa: respuesta negativa 0x11.
     const uint8_t vin = 0x02;

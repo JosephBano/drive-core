@@ -5,9 +5,8 @@
 
 enum {
     MODE_CURRENT_DATA = 0x01,
-    MODE_STORED_DTCS = 0x03,
     CURRENT_DATA_RESPONSE = 0x41,
-    STORED_DTCS_RESPONSE = 0x43,
+    KLINE_DTC_MESSAGE = 7,
     COOLANT = 0x05,
     RPM = 0x0C,
     SPEED = 0x0D,
@@ -156,42 +155,51 @@ size_t obd_simulated_request(void *context, uint8_t service, const uint8_t *data
         memcpy(response, payload, length);
         return length;
     }
-    case MODE_STORED_DTCS:
-        return data_len == 0 ? obd_simulate_dtcs(*step, response, capacity) : 0;
+    case OBD_SERVICE_STORED_DTCS:
+    case OBD_SERVICE_PENDING_DTCS:
+    case OBD_SERVICE_PERMANENT_DTCS:
+        return data_len == 0 ? obd_simulate_dtc_service(*step, service, response, capacity) : 0;
     default:
         return negative_response(service, NRC_SERVICE_NOT_SUPPORTED, response, capacity);
     }
 }
 
-int obd_decode_dtcs(const uint8_t *response, size_t length, char out_dtcs[][6], size_t max_dtcs)
+static bool is_dtc_response(uint8_t sid)
+{
+    return sid == OBD_SERVICE_STORED_DTCS + POSITIVE_RESPONSE_OFFSET ||
+           sid == OBD_SERVICE_PENDING_DTCS + POSITIVE_RESPONSE_OFFSET ||
+           sid == OBD_SERVICE_PERMANENT_DTCS + POSITIVE_RESPONSE_OFFSET;
+}
+
+// true si la respuesta son mensajes de línea K de 7 bytes con el mismo SID.
+static bool is_kline_messages(const uint8_t *response, size_t length)
+{
+    if (length % KLINE_DTC_MESSAGE != 0) {
+        return false;
+    }
+    for (size_t i = 0; i < length; i += KLINE_DTC_MESSAGE) {
+        if (response[i] != response[0]) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static bool is_can_response(const uint8_t *response, size_t length)
+{
+    return length % 2 == 0 && (size_t)response[1] * 2u == length - 2;
+}
+
+// Formatea los pares [inicio, fin) y devuelve cuántos DTC (distintos de 00 00) hay.
+static int decode_pairs(const uint8_t *pairs, size_t length, char out_dtcs[][6],
+                        size_t max_dtcs, int decoded)
 {
     static const char prefixes[4] = {'P', 'C', 'B', 'U'};
     static const char hex_digits[] = "0123456789ABCDEF";
 
-    if (!response || length < 1 || response[0] != STORED_DTCS_RESPONSE) {
-        return -1;
-    }
-
-    size_t start = 1;
-    if (length == 1) {
-        return 0;
-    }
-
-    if ((length - 1) % 2 == 0) {
-        // Formato ISO 9141 / KWP2000: 0x43 [hi lo]...
-        start = 1;
-    } else if (length >= 2 && (length - 2) % 2 == 0 &&
-               (size_t)response[1] * 2u == (length - 2)) {
-        // Formato CAN ISO 15765-4: 0x43 <count> [hi lo]...
-        start = 2;
-    } else {
-        return -1;
-    }
-
-    int decoded = 0;
-    for (size_t i = start; i + 1 < length; i += 2) {
-        uint8_t hi = response[i];
-        uint8_t lo = response[i + 1];
+    for (size_t i = 0; i + 1 < length; i += 2) {
+        uint8_t hi = pairs[i];
+        uint8_t lo = pairs[i + 1];
         if (hi == 0x00 && lo == 0x00) {
             continue;
         }
@@ -205,28 +213,71 @@ int obd_decode_dtcs(const uint8_t *response, size_t length, char out_dtcs[][6], 
         }
         ++decoded;
     }
-
     return decoded;
+}
+
+int obd_decode_dtcs(const uint8_t *response, size_t length, char out_dtcs[][6], size_t max_dtcs)
+{
+    if (!response || length < 1 || !is_dtc_response(response[0])) {
+        return -1;
+    }
+    if (length == 1) {
+        return 0;
+    }
+
+    bool kline = is_kline_messages(response, length);
+    bool can = is_can_response(response, length);
+    if (kline == can) {
+        return -1; // ni uno ni otro, o ambiguo
+    }
+
+    if (can) {
+        return decode_pairs(response + 2, length - 2, out_dtcs, max_dtcs, 0);
+    }
+    int decoded = 0;
+    for (size_t i = 0; i < length; i += KLINE_DTC_MESSAGE) {
+        decoded = decode_pairs(response + i + 1, KLINE_DTC_MESSAGE - 1, out_dtcs, max_dtcs,
+                               decoded);
+    }
+    return decoded;
+}
+
+size_t obd_simulate_dtc_service(unsigned step, uint8_t service, uint8_t *response,
+                                size_t max_length)
+{
+    if (!response || max_length < KLINE_DTC_MESSAGE) {
+        return 0;
+    }
+
+    // Pares hi/lo: P0118 (temperatura del refrigerante alta), P0133 (sonda O2 lenta),
+    // P0300 (fallo de encendido aleatorio).
+    static const uint8_t none[6] = {0};
+    static const uint8_t one[6] = {0x01, 0x18};
+    static const uint8_t three[6] = {0x01, 0x18, 0x01, 0x33, 0x03, 0x00};
+    unsigned phase = step % 20;
+    const uint8_t *pairs;
+
+    switch (service) {
+    case OBD_SERVICE_STORED_DTCS:
+        pairs = phase < 10 ? none : phase < 15 ? one : three;
+        break;
+    case OBD_SERVICE_PENDING_DTCS:
+        // El P0118 aparece como pendiente antes de confirmarse en el paso 10.
+        pairs = phase >= 5 && phase < 10 ? one : none;
+        break;
+    case OBD_SERVICE_PERMANENT_DTCS:
+        pairs = none;
+        break;
+    default:
+        return 0;
+    }
+
+    response[0] = (uint8_t)(service + POSITIVE_RESPONSE_OFFSET);
+    memcpy(response + 1, pairs, KLINE_DTC_MESSAGE - 1);
+    return KLINE_DTC_MESSAGE;
 }
 
 size_t obd_simulate_dtcs(unsigned step, uint8_t *response, size_t max_length)
 {
-    if (!response || max_length < 3) {
-        return 0;
-    }
-
-    unsigned phase = step % 20;
-    response[0] = STORED_DTCS_RESPONSE;
-
-    // Simula un DTC P0118 (sensor de temperatura alto) durante el tramo caliente del ciclo
-    if (phase >= 15) {
-        response[1] = 0x01;
-        response[2] = 0x18;
-        return 3;
-    }
-
-    // Sin DTCs activos (padding 00 00)
-    response[1] = 0x00;
-    response[2] = 0x00;
-    return 3;
+    return obd_simulate_dtc_service(step, OBD_SERVICE_STORED_DTCS, response, max_length);
 }

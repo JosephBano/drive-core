@@ -89,9 +89,55 @@ static void check_blocked_services(void)
     assert(mock.calls == 0);
 }
 
+// CAN multimarco con ATH0: línea con el total de bytes (3 dígitos hex) y luego
+// marcos numerados "N:". El relleno del último marco se descarta.
+static void check_multiframe(void)
+{
+    uint8_t bytes[32];
+    size_t len = 0;
+    char dtcs[8][6];
+
+    assert(elm327_parse_hex_response("00A\r0:430401180300\r1:01330171000000\r\r>", bytes,
+                                     sizeof bytes, &len) == ELM327_OK);
+    assert(len == 10 && bytes[0] == 0x43 && bytes[9] == 0x71);
+    assert(obd_decode_dtcs(bytes, len, dtcs, 8) == 4);
+    assert(strcmp(dtcs[3], "P0171") == 0);
+
+    // Con espacios (ATS1) y SEARCHING previo; VIN de 20 bytes en tres marcos.
+    assert(elm327_parse_hex_response("SEARCHING...\r014 \r0: 49 02 01 31 44 34 \r"
+                                     "1: 47 50 30 30 52 35 35 \r2: 42 31 32 33 34 35 36 \r\r>",
+                                     bytes, sizeof bytes, &len) == ELM327_OK);
+    assert(len == 20 && bytes[0] == 0x49 && bytes[19] == 0x36);
+
+    // Marco fuera de secuencia, marco sin cabecera, cabecera sin marcos o con menos
+    // bytes de los anunciados: formato inválido.
+    assert(elm327_parse_hex_response("00A\r0:430401180300\r2:01330171000000\r>", bytes,
+                                     sizeof bytes, &len) == ELM327_ERR_FORMAT);
+    assert(elm327_parse_hex_response("0:430401180300\r>", bytes, sizeof bytes, &len) ==
+           ELM327_ERR_FORMAT);
+    assert(elm327_parse_hex_response("00A\r>", bytes, sizeof bytes, &len) == ELM327_ERR_FORMAT);
+    assert(elm327_parse_hex_response("014\r0:490201314434\r1:47503030523535\r>", bytes,
+                                     sizeof bytes, &len) == ELM327_ERR_FORMAT);
+    assert(elm327_parse_hex_response("00A\r0:430401180300\r1:01330171000000\r>", bytes, 8,
+                                     &len) == ELM327_ERR_OVERFLOW);
+
+    // Más de 16 marcos: la numeración vuelve a 0 después de F.
+    char raw[512];
+    size_t pos = (size_t)snprintf(raw, sizeof raw, "074\r0:%s\r", "490201000000");
+    for (unsigned frame = 1; frame <= 16; ++frame) {
+        pos += (size_t)snprintf(raw + pos, sizeof raw - pos, "%X:%02X000000000000\r",
+                                frame % 16, frame);
+    }
+    snprintf(raw + pos, sizeof raw - pos, ">");
+    uint8_t big[128];
+    assert(elm327_parse_hex_response(raw, big, sizeof big, &len) == ELM327_OK);
+    assert(len == 0x74 && big[6] == 0x01 && big[13] == 0x02 && big[111] == 0x10);
+}
+
 int main(void)
 {
     check_transport();
+    check_multiframe();
     check_blocked_services();
 
     uint8_t bytes[16];
@@ -153,13 +199,13 @@ int main(void)
 
     // Simulador de DTCs
     len = obd_simulate_dtcs(16, bytes, sizeof bytes);
-    assert(len == 3);
+    assert(len == 7);
     count = obd_decode_dtcs(bytes, len, dtcs, 4);
-    assert(count == 1);
+    assert(count == 3);
     assert(strcmp(dtcs[0], "P0118") == 0);
 
     len = obd_simulate_dtcs(3, bytes, sizeof bytes);
-    assert(len == 3);
+    assert(len == 7);
     assert(obd_decode_dtcs(bytes, len, dtcs, 4) == 0);
 
     return 0;

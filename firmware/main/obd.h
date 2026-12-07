@@ -44,16 +44,32 @@ bool obd_decode(uint8_t pid, const uint8_t *response, size_t length, double *val
 size_t obd_simulate(unsigned step, const uint8_t request[2], uint8_t response[4]);
 
 // Transporte simulado; el contexto apunta al paso de simulación (unsigned).
-// Responde a los servicios 01 y 03; a los demás, con 7F <servicio> 11.
+// Responde a los servicios 01, 03, 07 y 0A; a los demás, con 7F <servicio> 11.
 size_t obd_simulated_request(void *context, uint8_t service, const uint8_t *data,
                              size_t data_len, uint8_t *response, size_t capacity);
 
-// Decodifica códigos de avería DTC del servicio OBD-II 03 (respuesta 0x43 ...).
-// Cada DTC se formatea como "P0118" (6 bytes incluyendo '\0').
-// Devuelve el número de DTCs válidos encontrados, o -1 si la respuesta es inválida.
+// Servicios de DTC (todos de lectura; ver docs/seguridad.md).
+#define OBD_SERVICE_STORED_DTCS 0x03
+#define OBD_SERVICE_PENDING_DTCS 0x07
+#define OBD_SERVICE_PERMANENT_DTCS 0x0A
+
+// Decodifica DTC de los servicios 03, 07 y 0A (respuestas 43, 47 y 4A) tal como
+// los entrega el ELM327 con ATH0:
+// - Línea K / J1850: mensajes de 7 bytes (SID + 3 pares, relleno 00 00), uno por
+//   línea; con más de 3 DTC o varias ECU llegan concatenados.
+// - CAN (ISO 15765-4): SID + número de DTC + pares, ya ensamblado si es multimarco.
+// 14 bytes que encajan en ambos formatos se rechazan como ambiguos.
+// Cada DTC se formatea como "P0118" (6 bytes con '\0'). Devuelve el total de DTC
+// (aunque supere max_dtcs; solo se escriben max_dtcs), o -1 si la respuesta es inválida.
 int obd_decode_dtcs(const uint8_t *response, size_t length, char out_dtcs[][6], size_t max_dtcs);
 
-// Simula una respuesta del servicio 03 (0x43 ...) según el paso actual.
+// Simula la respuesta de línea K (7 bytes) de un servicio de DTC según el paso:
+// 03 con 0, 1 y 3 DTC a lo largo del ciclo de 20 pasos, 07 con un pendiente antes
+// de confirmarse y 0A sin DTC. Devuelve 0 para otros servicios o si no cabe.
+size_t obd_simulate_dtc_service(unsigned step, uint8_t service, uint8_t *response,
+                                size_t max_length);
+
+// Equivale a obd_simulate_dtc_service(step, 0x03, ...).
 size_t obd_simulate_dtcs(unsigned step, uint8_t *response, size_t max_length);
 
 #endif

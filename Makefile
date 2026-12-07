@@ -10,10 +10,11 @@ QUIET_POLICY := -DDRIVECORE_OBD_POLICY_SILENT
 
 .PHONY: test test-contracts test-mobile simulate live-rfcomm
 
-test: $(BIN)/alerts_test $(BIN)/obd_test $(BIN)/obd_request_test $(BIN)/obd_policy_test $(BIN)/obd_policy_extended_test $(BIN)/gnss_test $(BIN)/elm327_test $(BIN)/telemetry_test $(BIN)/sync_proto_test $(BIN)/simulate
+test: $(BIN)/alerts_test $(BIN)/obd_test $(BIN)/obd_request_test $(BIN)/dtc_test $(BIN)/obd_policy_test $(BIN)/obd_policy_extended_test $(BIN)/gnss_test $(BIN)/elm327_test $(BIN)/telemetry_test $(BIN)/sync_proto_test $(BIN)/simulate
 	$(BIN)/alerts_test
 	$(BIN)/obd_test
 	$(BIN)/obd_request_test
+	$(BIN)/dtc_test
 	$(BIN)/obd_policy_test
 	$(BIN)/obd_policy_extended_test
 	$(BIN)/gnss_test
@@ -22,17 +23,23 @@ test: $(BIN)/alerts_test $(BIN)/obd_test $(BIN)/obd_request_test $(BIN)/obd_poli
 	$(BIN)/sync_proto_test
 	$(BIN)/simulate > $(BIN)/telemetry.jsonl
 	$(PYTHON) tests/check_telemetry.py $(BIN)/telemetry.jsonl
+	$(BIN)/simulate --v2 > $(BIN)/telemetry-v2.jsonl
+	$(PYTHON) tests/check_telemetry.py --v2 $(BIN)/telemetry-v2.jsonl
 
 test-contracts: $(BIN)/simulate $(BIN)/simulate_status
 	$(BIN)/simulate > $(BIN)/contract-telemetry.jsonl
+	$(BIN)/simulate --v2 > $(BIN)/contract-telemetry-v2.jsonl
 	$(BIN)/simulate_status > $(BIN)/contract-sync-status.jsonl
-	$(PYTHON) tests/check_contracts.py $(BIN)/contract-telemetry.jsonl $(BIN)/contract-sync-status.jsonl
+	$(PYTHON) tests/check_contracts.py $(BIN)/contract-telemetry.jsonl \
+		$(BIN)/contract-telemetry-v2.jsonl $(BIN)/contract-sync-status.jsonl
 
 test-mobile:
 	node --test mobile/tests/syncClient.test.mjs
 
+# make simulate TELEMETRY_VERSION=2 emite telemetry-v2.
+TELEMETRY_VERSION ?= 1
 simulate: $(BIN)/simulate
-	@$(BIN)/simulate
+	@$(BIN)/simulate $(if $(filter 2,$(TELEMETRY_VERSION)),--v2)
 
 $(BIN)/alerts_test: tests/alerts_test.c $(CORE)/alerts.c $(CORE)/alerts.h | $(BIN)
 	$(CC) $(CFLAGS) -I$(CORE) $(filter %.c,$^) -o $@
@@ -42,6 +49,9 @@ $(BIN)/obd_test: tests/obd_test.c $(CORE)/obd.c $(CORE)/obd.h $(POLICY) | $(BIN)
 
 $(BIN)/obd_request_test: tests/obd_request_test.c $(CORE)/obd.c $(CORE)/obd.h $(POLICY) | $(BIN)
 	$(CC) $(CFLAGS) $(QUIET_POLICY) -I$(CORE) $(filter %.c,$^) -o $@
+
+$(BIN)/dtc_test: tests/dtc_test.c $(addprefix $(CORE)/,dtc_monitor.c dtc_monitor.h obd.c obd.h) $(POLICY) | $(BIN)
+	$(CC) $(CFLAGS) -I$(CORE) $(filter %.c,$^) -o $@
 
 # La prueba lee docs/seguridad.md: se recompila si cambia la tabla.
 
@@ -57,19 +67,19 @@ $(BIN)/gnss_test: tests/gnss_test.c $(CORE)/gnss.c $(CORE)/gnss.h | $(BIN)
 $(BIN)/elm327_test: tests/elm327_test.c $(CORE)/elm327.c $(CORE)/elm327.h $(CORE)/obd.c $(CORE)/obd.h $(POLICY) | $(BIN)
 	$(CC) $(CFLAGS) $(QUIET_POLICY) -I$(CORE) $(filter %.c,$^) -lm -o $@
 
-$(BIN)/telemetry_test: tests/telemetry_test.c $(addprefix $(CORE)/,telemetry.c telemetry.h elm327.c elm327.h obd.c obd.h) $(POLICY) | $(BIN)
+$(BIN)/telemetry_test: tests/telemetry_test.c $(addprefix $(CORE)/,telemetry.c telemetry.h elm327.c elm327.h obd.c obd.h gnss.h) $(POLICY) | $(BIN)
 	$(CC) $(CFLAGS) -I$(CORE) $(filter %.c,$^) -o $@
 
 $(BIN)/sync_proto_test: tests/sync_proto_test.c $(CORE)/sync_proto.c $(CORE)/sync_proto.h | $(BIN)
 	$(CC) $(CFLAGS) -I$(CORE) $(filter %.c,$^) -o $@
 
-$(BIN)/simulate: tests/simulate.c $(CORE)/obd.c $(CORE)/telemetry.c $(CORE)/obd.h $(CORE)/telemetry.h $(POLICY) | $(BIN)
-	$(CC) $(CFLAGS) -I$(CORE) $(filter %.c,$^) -o $@
+$(BIN)/simulate: tests/simulate.c $(addprefix $(CORE)/,obd.c obd.h telemetry.c telemetry.h gnss.c gnss.h dtc_monitor.c dtc_monitor.h) $(POLICY) | $(BIN)
+	$(CC) $(CFLAGS) -I$(CORE) $(filter %.c,$^) -lm -o $@
 
 $(BIN)/simulate_status: tests/simulate_status.c $(CORE)/sync_proto.c $(CORE)/sync_proto.h | $(BIN)
 	$(CC) $(CFLAGS) -I$(CORE) $(filter %.c,$^) -o $@
 
-$(BIN)/elm327_rfcomm: tools/elm327_rfcomm.c $(addprefix $(CORE)/,elm327.c elm327.h obd.c obd.h telemetry.c telemetry.h) $(POLICY) | $(BIN)
+$(BIN)/elm327_rfcomm: tools/elm327_rfcomm.c $(addprefix $(CORE)/,elm327.c elm327.h obd.c obd.h telemetry.c telemetry.h gnss.h dtc_monitor.c dtc_monitor.h) $(POLICY) | $(BIN)
 	$(CC) $(CFLAGS) -I$(CORE) $(filter %.c,$^) -o $@
 
 MAC ?=

@@ -57,11 +57,13 @@ def validate_sqlite():
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("telemetry_v1", type=Path)
+    parser.add_argument("telemetry_v2", type=Path)
     parser.add_argument("sync_status_v1", type=Path)
     args = parser.parse_args()
 
     validate_jsonl("telemetry-v1", args.telemetry_v1)
-    # El firmware aún no emite telemetría v2. Se validan ejemplos del contrato.
+    # Salida v2 del productor en C y ejemplos del contrato (GNSS sin fix, origen obd2).
+    validate_jsonl("telemetry-v2", args.telemetry_v2)
     validate_jsonl("telemetry-v2", ROOT / "tests/fixtures/telemetry-v2.jsonl")
     validate_jsonl("sync-status-v1", args.sync_status_v1)
     validate_sqlite()
