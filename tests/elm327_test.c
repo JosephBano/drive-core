@@ -12,13 +12,20 @@ typedef struct {
     const char *expected;
     const char *reply;
     unsigned calls;
+    uint32_t timeout_ms; // último tiempo de espera pedido
 } link_mock_t;
 
-static bool mock_exchange(void *context, const char *command, char *response, size_t capacity)
+static bool mock_exchange(void *context, const char *command, char *response, size_t capacity,
+                          uint32_t timeout_ms)
 {
     link_mock_t *mock = context;
+    assert(strlen(command) >= 2 && command[0] != '\r'); // nunca un CR suelto: repetiría el último comando
     ++mock->calls;
-    assert(mock->expected != NULL); // un servicio bloqueado nunca debe llegar aquí
+    mock->timeout_ms = timeout_ms;
+    if (!mock->reply) {
+        assert(mock->expected == NULL); // un servicio bloqueado nunca debe llegar aquí
+        return false;
+    }
     assert(strcmp(command, mock->expected) == 0);
     int written = snprintf(response, capacity, "%s", mock->reply);
     return written >= 0 && (size_t)written < capacity;
@@ -27,8 +34,8 @@ static bool mock_exchange(void *context, const char *command, char *response, si
 static void check_request_command(uint8_t service, const uint8_t *data, size_t data_len,
                                   const char *expected, const char *reply, size_t reply_len)
 {
-    link_mock_t mock = {expected, reply, 0};
-    elm327_link_t link = {mock_exchange, &mock};
+    link_mock_t mock = {expected, reply, 0, 0};
+    elm327_link_t link = ELM327_LINK(mock_exchange, &mock);
     uint8_t response[16];
     assert(elm327_request(&link, service, data, data_len, response, sizeof response) ==
            reply_len);
@@ -45,8 +52,8 @@ static void check_transport(void)
     check_request_command(0x01, &rpm, 1, "010C\r", "NO DATA\r>", 0);
 
     // La respuesta negativa llega intacta a obd_request, que la clasifica.
-    link_mock_t negative = {"01A6\r", "7F 01 12\r>", 0};
-    elm327_link_t negative_link = {mock_exchange, &negative};
+    link_mock_t negative = {"01A6\r", "7F 01 12\r>", 0, 0};
+    elm327_link_t negative_link = ELM327_LINK(mock_exchange, &negative);
     const obd_transport_t transport = {elm327_request, &negative_link};
     const uint8_t odometer = 0xA6;
     uint8_t response[8];
@@ -57,8 +64,8 @@ static void check_transport(void)
 
     // Demasiados datos para una trama: no se envía.
     const uint8_t too_long[OBD_MAX_REQUEST_DATA + 1] = {0};
-    link_mock_t untouched = {NULL, NULL, 0};
-    elm327_link_t untouched_link = {mock_exchange, &untouched};
+    link_mock_t untouched = {NULL, NULL, 0, 0};
+    elm327_link_t untouched_link = ELM327_LINK(mock_exchange, &untouched);
     assert(elm327_request(&untouched_link, 0x01, too_long, sizeof too_long, response,
                           sizeof response) == 0);
     assert(untouched.calls == 0);
@@ -68,8 +75,8 @@ static void check_transport(void)
 // ni a través de obd_request ni llamando al transporte directamente.
 static void check_blocked_services(void)
 {
-    link_mock_t mock = {NULL, NULL, 0};
-    elm327_link_t link = {mock_exchange, &mock};
+    link_mock_t mock = {NULL, NULL, 0, 0};
+    elm327_link_t link = ELM327_LINK(mock_exchange, &mock);
     const obd_transport_t transport = {elm327_request, &link};
     uint8_t response[8];
     size_t length;
@@ -140,8 +147,8 @@ static const char EXAMPLE_VIN[] = "1D4GP00R55B123456";
 static void read_vin_from(const char *expected_command, const char *reply, obd_status_t expected,
                           const char *expected_vin)
 {
-    link_mock_t mock = {expected_command, reply, 0};
-    elm327_link_t link = {mock_exchange, &mock};
+    link_mock_t mock = {expected_command, reply, 0, 0};
+    elm327_link_t link = ELM327_LINK(mock_exchange, &mock);
     const obd_transport_t transport = {elm327_request, &link};
     char vin[OBD_VIN_LENGTH + 1] = "basura";
     assert(obd_read_vin(&transport, vin) == expected);
@@ -222,20 +229,162 @@ static void check_protocol(void)
     }
 
     // Consulta al adaptador.
-    link_mock_t mock = {"ATDPN\r", "A5\r\r>", 0};
-    elm327_link_t link = {mock_exchange, &mock};
+    link_mock_t mock = {"ATDPN\r", "A5\r\r>", 0, 0};
+    elm327_link_t link = ELM327_LINK(mock_exchange, &mock);
     elm327_protocol_t protocol = ELM327_PROTOCOL_UNKNOWN;
     assert(elm327_detect_protocol(&link, &protocol));
     assert(protocol == ELM327_PROTOCOL_ISO14230_4_KWP_FAST && mock.calls == 1);
 
-    link_mock_t undetected = {"ATDPN\r", "A0\r\r>", 0};
-    elm327_link_t undetected_link = {mock_exchange, &undetected};
+    link_mock_t undetected = {"ATDPN\r", "A0\r\r>", 0, 0};
+    elm327_link_t undetected_link = ELM327_LINK(mock_exchange, &undetected);
     assert(!elm327_detect_protocol(&undetected_link, &protocol));
     assert(protocol == ELM327_PROTOCOL_UNKNOWN);
 }
 
+// Enlace con guion: una respuesta por comando, en orden. reply NULL = el enlace falla.
+typedef struct {
+    const char *command;
+    const char *reply;
+    uint32_t timeout_ms; // tiempo de espera esperado (0 = no comprobar)
+} step_t;
+
+typedef struct {
+    const step_t *steps;
+    size_t count;
+    size_t next;
+} script_t;
+
+static bool script_exchange(void *context, const char *command, char *response, size_t capacity,
+                            uint32_t timeout_ms)
+{
+    script_t *script = context;
+    assert(strlen(command) >= 2 && command[0] != '\r');
+    assert(script->next < script->count);
+    const step_t *step = &script->steps[script->next++];
+    assert(strcmp(command, step->command) == 0);
+    assert(step->timeout_ms == 0 || step->timeout_ms == timeout_ms);
+    if (!step->reply) {
+        return false;
+    }
+    int written = snprintf(response, capacity, "%s", step->reply);
+    return written >= 0 && (size_t)written < capacity;
+}
+
+#define SCRIPT(name, ...)                                                                      \
+    const step_t name##_steps[] = {__VA_ARGS__};                                               \
+    script_t name = {name##_steps, sizeof name##_steps / sizeof name##_steps[0], 0};           \
+    elm327_link_t name##_link = ELM327_LINK(script_exchange, &name)
+
+static void check_initialize(void)
+{
+    // Recién encendido responde "?" al primer ATZ (visto en el Aveo); el segundo funciona.
+    SCRIPT(retry,
+           {"ATZ\r", "ATZ\r?\r\r>", ELM327_TIMEOUT_RESET_MS},
+           {"ATZ\r", "ATZ\r\r\rELM327 v2.3\r\r>", ELM327_TIMEOUT_RESET_MS},
+           {"ATE0\r", "ATE0\rOK\r\r>", ELM327_TIMEOUT_AT_MS},
+           {"ATL0\r", "OK\r\r>", ELM327_TIMEOUT_AT_MS},
+           {"ATS0\r", "OK\r\r>", ELM327_TIMEOUT_AT_MS},
+           {"ATH0\r", "OK\r\r>", ELM327_TIMEOUT_AT_MS});
+    retry_link.searching = true;
+    retry_link.last_status = ELM327_ERR_NO_DATA;
+    assert(elm327_initialize(&retry_link));
+    assert(retry.next == retry.count);
+    assert(!retry_link.searching && !retry_link.link_failed);
+    assert(retry_link.last_status == ELM327_OK);
+
+    // El enlace no responde una vez: también cuenta como intento.
+    SCRIPT(silent, {"ATZ\r", NULL, 0}, {"ATZ\r", "ELM327 v2.3\r>", 0}, {"ATE0\r", "OK\r>", 0},
+           {"ATL0\r", "OK\r>", 0}, {"ATS0\r", "OK\r>", 0}, {"ATH0\r", "OK\r>", 0});
+    assert(elm327_initialize(&silent_link));
+
+    // Tras ELM327_RESET_ATTEMPTS respuestas inválidas se rinde sin seguir con los ajustes.
+    SCRIPT(broken, {"ATZ\r", "?\r>", 0}, {"ATZ\r", "?\r>", 0}, {"ATZ\r", "?\r>", 0});
+    assert(ELM327_RESET_ATTEMPTS == 3);
+    assert(!elm327_initialize(&broken_link));
+    assert(broken.next == broken.count);
+
+    // Sin enlace: falla y lo marca.
+    SCRIPT(down, {"ATZ\r", NULL, 0}, {"ATZ\r", NULL, 0}, {"ATZ\r", NULL, 0});
+    assert(!elm327_initialize(&down_link));
+    assert(down_link.link_failed);
+}
+
+static void check_select_protocol(void)
+{
+    // Sin protocolo aprendido: búsqueda automática.
+    SCRIPT(automatic, {"ATSP0\r", "OK\r\r>", ELM327_TIMEOUT_AT_MS});
+    assert(elm327_select_protocol(&automatic_link, ELM327_PROTOCOL_UNKNOWN, false));
+    assert(automatic_link.searching);
+
+    // Aprendido: ATSPA5 prueba primero el 5 y, si falla, el adaptador busca solo.
+    SCRIPT(prefer, {"ATSPA5\r", "OK\r\r>", 0});
+    assert(elm327_select_protocol(&prefer_link, ELM327_PROTOCOL_ISO14230_4_KWP_FAST, false));
+    // Forzado (sin búsqueda), para pruebas en banco.
+    SCRIPT(force, {"ATSPC\r", "OK\r\r>", 0});
+    assert(elm327_select_protocol(&force_link, ELM327_PROTOCOL_USER2_CAN, true));
+    SCRIPT(rejected, {"ATSP6\r", "?\r\r>", 0});
+    assert(!elm327_select_protocol(&rejected_link, ELM327_PROTOCOL_ISO15765_4_CAN_11_500, true));
+    assert(!rejected_link.searching);
+
+    // La primera solicitud tras elegir protocolo espera más (búsqueda + init de KWP);
+    // mientras el bus no responda sigue esperando más; luego, el tiempo normal.
+    uint8_t response[8];
+    const uint8_t rpm = 0x0C;
+    SCRIPT(first,
+           {"ATSP0\r", "OK\r>", 0},
+           {"010C\r", "SEARCHING...\rUNABLE TO CONNECT\r\r>", ELM327_TIMEOUT_SEARCH_MS},
+           {"010C\r", "BUS INIT: ...OK\r410C0C62\r\r>", ELM327_TIMEOUT_SEARCH_MS},
+           {"010C\r", "NO DATA\r\r>", ELM327_TIMEOUT_OBD_MS},
+           {"010C\r", NULL, ELM327_TIMEOUT_OBD_MS});
+    assert(elm327_select_protocol(&first_link, ELM327_PROTOCOL_UNKNOWN, false));
+    assert(elm327_request(&first_link, 0x01, &rpm, 1, response, sizeof response) == 0);
+    assert(first_link.last_status == ELM327_ERR_UNABLE_TO_CONNECT && first_link.searching);
+    assert(elm327_request(&first_link, 0x01, &rpm, 1, response, sizeof response) == 4);
+    assert(first_link.last_status == ELM327_OK && !first_link.searching);
+    assert(elm327_request(&first_link, 0x01, &rpm, 1, response, sizeof response) == 0);
+    assert(first_link.last_status == ELM327_ERR_NO_DATA && !first_link.link_failed);
+    assert(elm327_request(&first_link, 0x01, &rpm, 1, response, sizeof response) == 0);
+    assert(first_link.last_status == ELM327_ERR_LINK && first_link.link_failed);
+    assert(first.next == first.count);
+}
+
+static void check_bus_init_and_voltage(void)
+{
+    uint8_t bytes[8];
+    size_t len = 0;
+    // Con ATSP3/4/5 el ELM327 informa la inicialización del bus antes de los datos.
+    assert(elm327_parse_hex_response("BUS INIT: ...OK\r410C1AF8\r\r>", bytes, sizeof bytes,
+                                     &len) == ELM327_OK);
+    assert(len == 4 && bytes[0] == 0x41);
+    assert(elm327_parse_hex_response("SEARCHING...\rBUS INIT: OK\r41 0D 34\r>", bytes,
+                                     sizeof bytes, &len) == ELM327_OK);
+    assert(len == 3);
+    assert(elm327_parse_hex_response("BUS INIT: ...ERROR\r\r>", bytes, sizeof bytes, &len) ==
+           ELM327_ERR_BUS_ERROR);
+    assert(elm327_parse_hex_response("BUS INIT: ...OK\r\r>", bytes, sizeof bytes, &len) ==
+           ELM327_ERR_EMPTY);
+
+    double volts = 0.0;
+    link_mock_t battery = {"ATRV\r", "11.8V\r\r>", 0, 0};
+    elm327_link_t battery_link = ELM327_LINK(mock_exchange, &battery);
+    assert(elm327_read_voltage(&battery_link, &volts) && fabs(volts - 11.8) < 1e-9);
+    assert(battery.timeout_ms == ELM327_TIMEOUT_AT_MS);
+    link_mock_t echoed = {"ATRV\r", "ATRV\r13.15V\r\r>", 0, 0};
+    elm327_link_t echoed_link = ELM327_LINK(mock_exchange, &echoed);
+    assert(elm327_read_voltage(&echoed_link, &volts) && fabs(volts - 13.15) < 1e-9);
+    const char *invalid[] = {"?\r>", "V\r>", "12.3\r>", "-1.0V\r>", "99.0V\r>", "1x.2V\r>"};
+    for (size_t i = 0; i < sizeof invalid / sizeof invalid[0]; ++i) {
+        link_mock_t bad = {"ATRV\r", invalid[i], 0, 0};
+        elm327_link_t bad_link = ELM327_LINK(mock_exchange, &bad);
+        assert(!elm327_read_voltage(&bad_link, &volts));
+    }
+}
+
 int main(void)
 {
+    check_initialize();
+    check_select_protocol();
+    check_bus_init_and_voltage();
     check_transport();
     check_vin();
     check_protocol();
@@ -246,8 +395,11 @@ int main(void)
     size_t len = 0;
 
     // Secuencia AT de inicialización disponible
-    assert(ELM327_INIT_COMMAND_COUNT >= 5);
+    assert(ELM327_INIT_COMMAND_COUNT == 5);
     assert(strcmp(ELM327_INIT_COMMANDS[0], "ATZ") == 0);
+    for (size_t i = 0; i < ELM327_INIT_COMMAND_COUNT; ++i) {
+        assert(strncmp(ELM327_INIT_COMMANDS[i], "ATSP", 4) != 0); // el protocolo va aparte
+    }
     assert(elm327_is_ok_response("ATE0\r\nOK\r\n>"));
     assert(!elm327_is_ok_response("ERROR\r\n>"));
 

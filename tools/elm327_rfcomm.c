@@ -2,6 +2,9 @@
 
 #include "dtc_monitor.h"
 #include "elm327.h"
+#include "elm327_session.h"
+#include "obd_limiter.h"
+#include "protocol_memory.h"
 #include "telemetry.h"
 
 #include <errno.h>
@@ -40,13 +43,11 @@ struct rfcomm_sockaddr {
     uint8_t rc_channel;
 };
 
-// Intervalo mínimo P3min entre solicitudes OBD-II para KWP2000 (ver docs/seguridad.md).
+// La cadencia hacia el vehículo la impone obd_limiter (docs/seguridad.md).
 enum {
-    KWP_P3_MIN_MS = 60,
     DEFAULT_CHANNEL = 1,
     DEFAULT_SAMPLES = 10,
     DEFAULT_INTERVAL_MS = 1000,
-    DEFAULT_TIMEOUT_MS = 10000,
     DEFAULT_DTC_INTERVAL_MS = 60000,
     DTC_RETRY_MS = 5000
 };
@@ -127,11 +128,36 @@ static void print_escaped(FILE *out, const char *text)
 }
 
 typedef struct {
-    int fd;
-    int timeout_ms;
+    int fd; // -1 = sin conexión: el siguiente intercambio reconecta
+    struct rfcomm_sockaddr addr;
     bool verbose;
-    uint64_t last_exchange_end_ms;
 } rfcomm_ctx_t;
+
+// Abre la conexión RFCOMM. connect() puede tardar unos segundos si el adaptador no está.
+static bool rfcomm_open(rfcomm_ctx_t *ctx)
+{
+    int fd = socket(AF_BLUETOOTH, SOCK_STREAM, BTPROTO_RFCOMM);
+    if (fd < 0) {
+        fprintf(stderr, "Error al abrir socket AF_BLUETOOTH: %s\n", strerror(errno));
+        return false;
+    }
+    if (connect(fd, (const struct sockaddr *)&ctx->addr, sizeof ctx->addr) != 0) {
+        fprintf(stderr, "Sin conexión Bluetooth con el adaptador: %s\n", strerror(errno));
+        close(fd);
+        return false;
+    }
+    ctx->fd = fd;
+    fprintf(stderr, "Conectado por Bluetooth.\n");
+    return true;
+}
+
+static void rfcomm_close(rfcomm_ctx_t *ctx)
+{
+    if (ctx->fd >= 0) {
+        close(ctx->fd);
+        ctx->fd = -1;
+    }
+}
 
 static void drain_pending(int fd)
 {
@@ -166,33 +192,29 @@ static bool write_all(int fd, const char *data, size_t len)
     return true;
 }
 
-static bool rfcomm_exchange(void *context, const char *command, char *response, size_t capacity)
+static bool rfcomm_exchange(void *context, const char *command, char *response, size_t capacity,
+                            uint32_t timeout_ms)
 {
     rfcomm_ctx_t *ctx = context;
-    if (!ctx || ctx->fd < 0 || !command || !response || capacity < 2) {
+    if (!ctx || !command || !response || capacity < 2 || g_stop) {
+        return false;
+    }
+    if (ctx->fd < 0 && !rfcomm_open(ctx)) {
         return false;
     }
 
-    if (ctx->last_exchange_end_ms > 0) {
-        uint64_t elapsed = monotonic_ms() - ctx->last_exchange_end_ms;
-        if (elapsed < KWP_P3_MIN_MS) {
-            sleep_ms(KWP_P3_MIN_MS - elapsed);
-        }
-    }
-    if (g_stop) {
-        return false;
-    }
-
+    // Descarta lo pendiente sin transmitir nada (nunca un CR suelto).
     drain_pending(ctx->fd);
 
     uint64_t start_ms = monotonic_ms();
     if (!write_all(ctx->fd, command, strlen(command))) {
+        rfcomm_close(ctx);
         return false;
     }
 
     size_t total = 0;
     response[0] = '\0';
-    uint64_t deadline = start_ms + (uint64_t)ctx->timeout_ms;
+    uint64_t deadline = start_ms + timeout_ms;
 
     while (!g_stop) {
         uint64_t now = monotonic_ms();
@@ -216,6 +238,7 @@ static bool rfcomm_exchange(void *context, const char *command, char *response, 
             break;
         }
         if ((pfd.revents & (POLLERR | POLLHUP | POLLNVAL)) != 0 && (pfd.revents & POLLIN) == 0) {
+            rfcomm_close(ctx);
             return false;
         }
 
@@ -232,16 +255,16 @@ static bool rfcomm_exchange(void *context, const char *command, char *response, 
             return false;
         }
         if (n == 0) {
+            rfcomm_close(ctx);
             return false;
         }
 
         total += (size_t)n;
         response[total] = '\0';
         if (strchr(response, '>') != NULL) {
-            ctx->last_exchange_end_ms = monotonic_ms();
             if (ctx->verbose) {
                 fprintf(stderr, "[elm327 %4llu ms] TX: ",
-                        (unsigned long long)(ctx->last_exchange_end_ms - start_ms));
+                        (unsigned long long)(monotonic_ms() - start_ms));
                 print_escaped(stderr, command);
                 fputs(" | RX: ", stderr);
                 print_escaped(stderr, response);
@@ -251,36 +274,14 @@ static bool rfcomm_exchange(void *context, const char *command, char *response, 
         }
     }
 
-    ctx->last_exchange_end_ms = monotonic_ms();
     if (ctx->verbose) {
-        fprintf(stderr, "[elm327 TIMEOUT] TX: ");
+        fprintf(stderr, "[elm327 TIMEOUT %u ms] TX: ", (unsigned)timeout_ms);
         print_escaped(stderr, command);
         fputs(" | RX parcial: ", stderr);
         print_escaped(stderr, response);
         fputc('\n', stderr);
     }
     return false;
-}
-
-static void trim_at_reply(const char *raw, char *out, size_t out_size)
-{
-    if (!raw || !out || out_size == 0) {
-        return;
-    }
-    size_t j = 0;
-    for (const char *p = raw; *p != '\0' && j + 1 < out_size; ++p) {
-        if (*p == '>' || *p == '\r' || *p == '\n') {
-            if (j > 0 && out[j - 1] != ' ') {
-                out[j++] = ' ';
-            }
-        } else {
-            out[j++] = *p;
-        }
-    }
-    while (j > 0 && out[j - 1] == ' ') {
-        --j;
-    }
-    out[j] = '\0';
 }
 
 static bool parse_uint_arg(const char *arg, unsigned long *out)
@@ -307,12 +308,12 @@ static void print_usage(const char *prog)
             "  --channel <1..30>     Canal RFCOMM (por defecto: %d)\n"
             "  --samples <N>         Número de muestras (0 = continuo hasta Ctrl+C; por defecto: %d)\n"
             "  --interval-ms <ms>    Periodo mínimo entre muestras (por defecto: %d)\n"
-            "  --timeout-ms <ms>     Timeout por comando AT/OBD (por defecto: %d)\n"
             "  --dtc-interval-ms <ms> Periodo de lectura de DTC 03/07/0A (por defecto: %d)\n"
+            "  --protocol-file <ruta> Recuerda el protocolo por vehículo (VIN) entre ejecuciones\n"
+            "                        (contiene el VIN: dato personal)\n"
             "  --verbose             Imprime intercambios TX/RX en stderr\n"
             "  --help                Muestra esta ayuda\n",
-            prog, DEFAULT_CHANNEL, DEFAULT_SAMPLES, DEFAULT_INTERVAL_MS, DEFAULT_TIMEOUT_MS,
-            DEFAULT_DTC_INTERVAL_MS);
+            prog, DEFAULT_CHANNEL, DEFAULT_SAMPLES, DEFAULT_INTERVAL_MS, DEFAULT_DTC_INTERVAL_MS);
 }
 
 static void log_dtc_list(const char *label, const dtc_list_t *list)
@@ -341,14 +342,70 @@ static void log_dtc_list(const char *label, const dtc_list_t *list)
     fprintf(stderr, "\n");
 }
 
+static uint32_t clock_now(void *context)
+{
+    (void)context;
+    return (uint32_t)monotonic_ms();
+}
+
+static void clock_sleep(void *context, uint32_t ms)
+{
+    (void)context;
+    sleep_ms(ms);
+}
+
+static const char *status_name(elm327_status_t status)
+{
+    switch (status) {
+    case ELM327_OK: return "OK";
+    case ELM327_ERR_EMPTY: return "respuesta vacía";
+    case ELM327_ERR_NO_DATA: return "NO DATA";
+    case ELM327_ERR_STOPPED: return "STOPPED";
+    case ELM327_ERR_UNABLE_TO_CONNECT: return "UNABLE TO CONNECT";
+    case ELM327_ERR_BUS_ERROR: return "error de bus";
+    case ELM327_ERR_UNKNOWN_CMD: return "comando desconocido";
+    case ELM327_ERR_FORMAT: return "formato inválido";
+    case ELM327_ERR_OVERFLOW: return "respuesta demasiado larga";
+    case ELM327_ERR_LINK: return "el adaptador no responde";
+    }
+    return "?";
+}
+
+static void load_protocol_memory(const char *path, protocol_memory_t *memory)
+{
+    protocol_memory_init(memory);
+    FILE *file = path ? fopen(path, "r") : NULL;
+    if (!file) {
+        return;
+    }
+    char text[512];
+    size_t n = fread(text, 1, sizeof text - 1, file);
+    text[n] = '\0';
+    fclose(file);
+    protocol_memory_parse(memory, text);
+}
+
+static void save_protocol_memory(const char *path, const protocol_memory_t *memory)
+{
+    char text[512];
+    int written = protocol_memory_format(memory, text, sizeof text);
+    FILE *file = fopen(path, "w");
+    if (!file || written < 0 || (size_t)written >= sizeof text || fputs(text, file) == EOF) {
+        fprintf(stderr, "Aviso: no se pudo guardar %s\n", path);
+    }
+    if (file) {
+        fclose(file);
+    }
+}
+
 int main(int argc, char **argv)
 {
     const char *mac_str = NULL;
     unsigned long channel = DEFAULT_CHANNEL;
     unsigned long samples = DEFAULT_SAMPLES;
     unsigned long interval_ms = DEFAULT_INTERVAL_MS;
-    unsigned long timeout_ms = DEFAULT_TIMEOUT_MS;
     unsigned long dtc_interval_ms = DEFAULT_DTC_INTERVAL_MS;
+    const char *protocol_file = NULL;
     bool verbose = false;
 
     for (int i = 1; i < argc; ++i) {
@@ -372,11 +429,8 @@ int main(int argc, char **argv)
                 fprintf(stderr, "Error: --interval-ms inválido.\n");
                 return 2;
             }
-        } else if (strcmp(argv[i], "--timeout-ms") == 0 && i + 1 < argc) {
-            if (!parse_uint_arg(argv[++i], &timeout_ms) || timeout_ms < 200) {
-                fprintf(stderr, "Error: --timeout-ms debe ser >= 200.\n");
-                return 2;
-            }
+        } else if (strcmp(argv[i], "--protocol-file") == 0 && i + 1 < argc) {
+            protocol_file = argv[++i];
         } else if (strcmp(argv[i], "--dtc-interval-ms") == 0 && i + 1 < argc) {
             if (!parse_uint_arg(argv[++i], &dtc_interval_ms) || dtc_interval_ms < 1000) {
                 fprintf(stderr, "Error: --dtc-interval-ms debe ser >= 1000.\n");
@@ -406,89 +460,94 @@ int main(int argc, char **argv)
     sigaction(SIGINT, &sa, NULL);
     sigaction(SIGTERM, &sa, NULL);
 
-    int fd = socket(AF_BLUETOOTH, SOCK_STREAM, BTPROTO_RFCOMM);
-    if (fd < 0) {
-        fprintf(stderr, "Error al abrir socket AF_BLUETOOTH: %s\n", strerror(errno));
-        return 1;
+    rfcomm_ctx_t ctx = {.fd = -1, .verbose = verbose};
+    ctx.addr.rc_family = AF_BLUETOOTH;
+    ctx.addr.rc_bdaddr = bdaddr;
+    ctx.addr.rc_channel = (uint8_t)channel;
+    fprintf(stderr, "Adaptador %s (RFCOMM canal %lu)\n", mac_str, channel);
+
+    // Mismo camino que el firmware: sesión con reconexión, limitador y política.
+    elm327_link_t link = ELM327_LINK(rfcomm_exchange, &ctx);
+    protocol_memory_t memory;
+    load_protocol_memory(protocol_file, &memory);
+    elm327_protocol_t learned = protocol_memory_preferred(&memory);
+    if (learned != ELM327_PROTOCOL_UNKNOWN) {
+        fprintf(stderr, "Protocolo aprendido: %s (se prueba primero)\n",
+                elm327_protocol_id(learned));
     }
+    elm327_session_t session;
+    elm327_session_init(&session, &link, learned, ELM327_SESSION_BACKOFF_BASE_MS,
+                        ELM327_SESSION_BACKOFF_MAX_MS);
 
-    struct rfcomm_sockaddr addr;
-    memset(&addr, 0, sizeof addr);
-    addr.rc_family = AF_BLUETOOTH;
-    addr.rc_bdaddr = bdaddr;
-    addr.rc_channel = (uint8_t)channel;
+    obd_limiter_t limiter;
+    const obd_transport_t elm = {elm327_request, &link};
+    const obd_clock_t clock = {clock_now, clock_sleep, NULL};
+    obd_limiter_init(&limiter, elm, clock, OBD_LIMITER_DEFAULT_MIN_INTERVAL_MS,
+                     OBD_LIMITER_DEFAULT_MAX_PER_SECOND);
+    const obd_transport_t transport = obd_limiter_transport(&limiter);
 
-    fprintf(stderr, "Conectando a %s (RFCOMM canal %lu)...\n", mac_str, channel);
-    if (connect(fd, (const struct sockaddr *)&addr, sizeof addr) != 0) {
-        fprintf(stderr, "Error al conectar con %s: %s\n", mac_str, strerror(errno));
-        close(fd);
-        return 1;
-    }
-
-    rfcomm_ctx_t ctx = {
-        .fd = fd,
-        .timeout_ms = (int)timeout_ms,
-        .verbose = verbose,
-        .last_exchange_end_ms = 0,
-    };
-    elm327_link_t link = {rfcomm_exchange, &ctx};
-
-    if (!elm327_initialize(&link)) {
-        fprintf(stderr, "Error: elm327_initialize() falló.\n");
-        close(fd);
-        return 1;
-    }
-
-    char raw[128];
-    char clean[128];
-    if (rfcomm_exchange(&ctx, "ATI\r", raw, sizeof raw)) {
-        trim_at_reply(raw, clean, sizeof clean);
-        fprintf(stderr, "Adaptador: %s\n", clean);
-    }
-    if (rfcomm_exchange(&ctx, "ATRV\r", raw, sizeof raw)) {
-        trim_at_reply(raw, clean, sizeof clean);
-        fprintf(stderr, "Voltaje:   %s\n", clean);
-    }
-
-    const obd_transport_t transport = {elm327_request, &link};
-    bool protocol_logged = false;
-    unsigned seq = 0;
     dtc_monitor_t dtc_monitor;
     dtc_monitor_init(&dtc_monitor, (uint32_t)dtc_interval_ms, DTC_RETRY_MS);
+    unsigned seq = 0;
+    unsigned logged_failures = 0;
+    uint64_t connected_at = 0;
 
     while (!g_stop && (samples == 0 || seq < samples)) {
         uint64_t cycle_start = monotonic_ms();
-        telemetry_sample_t sample;
 
-        if (!telemetry_collect(&transport, seq, &sample)) {
+        bool was_connected = session.connected;
+        if (!elm327_session_ensure(&session, (uint32_t)cycle_start)) {
+            if (session.failures != logged_failures) {
+                fprintf(stderr, "Adaptador sin respuesta; reintento en %u ms.\n",
+                        (unsigned)elm327_session_backoff_ms(&session));
+                logged_failures = session.failures;
+            }
+            sleep_ms(200);
+            continue;
+        }
+        if (!was_connected) {
+            connected_at = monotonic_ms();
+            char raw[64];
+            if (rfcomm_exchange(&ctx, "ATI\r", raw, sizeof raw, ELM327_TIMEOUT_AT_MS)) {
+                raw[strcspn(raw, "\r>")] = '\0';
+                fprintf(stderr, "Adaptador: %s\n", raw);
+            }
+        }
+
+        telemetry_sample_t sample;
+        bool ok = telemetry_collect(&transport, seq, &sample);
+        elm327_session_report(&session, ok, (uint32_t)monotonic_ms());
+        if (!ok) {
             if (g_stop) {
                 break;
             }
-            fprintf(stderr, "Aviso: falló la lectura OBD-II en secuencia %u.\n", seq);
+            fprintf(stderr, "Aviso: falló la lectura OBD-II (%s)%s\n",
+                    status_name(link.last_status),
+                    session.connected ? "." : "; se reconectará.");
             sleep_ms(interval_ms);
             continue;
         }
+        logged_failures = 0;
 
-        // Identificación tras la primera respuesta: con ATSP0 el protocolo se detecta ahí.
-        if (!protocol_logged) {
-            elm327_protocol_t protocol;
-            if (elm327_detect_protocol(&link, &protocol)) {
-                fprintf(stderr, "Protocolo: %s (%s)\n", elm327_protocol_id(protocol),
-                        elm327_protocol_label(protocol));
-            } else {
-                fprintf(stderr, "Protocolo: no detectado\n");
+        // Identificación tras la primera muestra (con ATSP0 el protocolo se detecta ahí).
+        if (elm327_session_identify(&session, &transport)) {
+            fprintf(stderr, "Primera respuesta en %llu ms.\n",
+                    (unsigned long long)(monotonic_ms() - connected_at));
+            fprintf(stderr, "Protocolo: %s (%s)\n", elm327_protocol_id(session.protocol),
+                    elm327_protocol_label(session.protocol));
+            fprintf(stderr, "VIN:       %s\n", session.vin[0] ? session.vin : "no disponible");
+            if (protocol_file &&
+                protocol_memory_remember(&memory, session.vin, session.protocol)) {
+                save_protocol_memory(protocol_file, &memory);
+                fprintf(stderr, "Protocolo guardado en %s\n", protocol_file);
             }
+        }
 
-            char vin[OBD_VIN_LENGTH + 1];
-            obd_status_t vin_status = obd_read_vin(&transport, vin);
-            if (vin_status == OBD_OK) {
-                fprintf(stderr, "VIN:       %s\n", vin);
-            } else if (vin_status == OBD_ERR_MALFORMED) {
-                fprintf(stderr, "VIN:       respuesta inválida\n");
-            } else {
-                fprintf(stderr, "VIN:       no disponible\n");
-            }
-            protocol_logged = true;
+        // ATRV: voltaje en el conector, sin tráfico en el bus del vehículo.
+        double volts;
+        if (elm327_read_voltage(&link, &volts)) {
+            sample.has_battery_v = true;
+            sample.battery_v = volts;
         }
 
         // DTC al iniciar y luego cada --dtc-interval-ms, no en cada muestra.
@@ -516,6 +575,7 @@ int main(int argc, char **argv)
         }
     }
 
-    close(fd);
+    rfcomm_close(&ctx);
     return 0;
 }
+

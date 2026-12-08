@@ -26,7 +26,8 @@ Observado con DriveCore el 2026-12-07 (ELM327 v2.3 por Bluetooth, motor en ralen
 - `ATDPN` → `A5`: ISO 14230-4 KWP *fast init*, detectado con `ATSP0` (la primera solicitud tardó 5,1 s).
 - `09 02` devuelve el VIN en formato de línea K: cinco mensajes `49 02 01`…`05` de 4 bytes, con `00 00 00` de relleno al inicio. (El VIN no se publica en este repositorio: es dato personal.)
 - Al despertar, el adaptador respondió una vez `?` a `ATZ`; el siguiente intento inicializó bien.
-- Con `ATSP0`, la primera solicitud tarda más de 5 s (búsqueda de protocolo y *init* de KWP); ver M0.5.
+- Con `ATSP0`, la primera solicitud tarda más de 5 s (búsqueda de protocolo y *init* de KWP). Con el protocolo aprendido (`ATSPA5`, M0.5) tarda 0,8 s; de la conexión hasta tener muestra, protocolo y VIN, 6,7 s frente a 2,3 s.
+- Con el motor en ralentí, `ATRV` marca 12,2–12,3 V con cargas encendidas.
 - `ATRV` con el motor en ralentí bajó de 13,1 V a 11,9–12,0 V al encender el desempañador trasero, las luces bajas y la luz de lectura: en ralentí el alternador no cubre esas cargas. El voltaje por sí solo no indica motor apagado (M0.6): hay que combinarlo con la falta de respuesta OBD o RPM = 0.
 
 **Tiida 2011.** Si confirma CAN, es el primer vehículo donde probar: TWAI más un transceptor SN65HVD230 en modo listen-only, una captura de 30 segundos y su decodificación con cantools. Si el puerto muestra tráfico difundido, es candidato para evaluar DBC de OpenDBC.

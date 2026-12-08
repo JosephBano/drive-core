@@ -18,6 +18,7 @@ CREATE TABLE IF NOT EXISTS telemetry_samples (
   rpm REAL NOT NULL,
   speed_kmh INTEGER NOT NULL,
   coolant_c INTEGER NOT NULL,
+  battery_v REAL,
   gnss_valid INTEGER NOT NULL DEFAULT 0,
   gnss_lat REAL,
   gnss_lon REAL,

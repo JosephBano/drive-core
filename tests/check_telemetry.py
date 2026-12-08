@@ -26,6 +26,7 @@ def check_v2(samples):
         assert sample["rpm"] == 800 + 200 * load, sample
         assert sample["speed_kmh"] == 6 * load, sample
         assert sample["coolant_c"] == 70 + step, sample
+        assert abs(sample["battery_v"] - (13.6 + 0.1 * (load // 2))) < 1e-9, sample
         assert sample["gnss"]["valid"] is True, sample
         assert sample["dtcs"] == expected_dtcs, sample
 

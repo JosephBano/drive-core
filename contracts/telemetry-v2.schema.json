@@ -11,6 +11,12 @@
     "rpm": { "type": "number", "minimum": 0, "maximum": 16383.75 },
     "speed_kmh": { "type": "integer", "minimum": 0, "maximum": 255 },
     "coolant_c": { "type": "integer", "minimum": -40, "maximum": 215 },
+    "battery_v": {
+      "description": "Voltaje en el pin 16 del conector (ATRV). Opcional.",
+      "type": "number",
+      "minimum": 0,
+      "maximum": 40
+    },
     "gnss": {
       "type": "object",
       "additionalProperties": false,

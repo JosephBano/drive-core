@@ -4,6 +4,7 @@
 
 #include <ctype.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 const char *const ELM327_INIT_COMMANDS[] = {
@@ -11,8 +12,7 @@ const char *const ELM327_INIT_COMMANDS[] = {
     "ATE0",  // Desactivar eco de comandos
     "ATL0",  // Desactivar saltos de línea extra
     "ATS0",  // Desactivar espacios entre bytes hex
-    "ATH0",  // Ocultar cabeceras de trama CAN/ISO
-    "ATSP0"  // Detección automática de protocolo del vehículo
+    "ATH0"   // Ocultar cabeceras de trama CAN/ISO
 };
 
 const size_t ELM327_INIT_COMMAND_COUNT =
@@ -60,28 +60,45 @@ bool elm327_is_ok_response(const char *raw)
     return contains_token_ci(raw, "OK");
 }
 
-static bool exchange_command(const elm327_link_t *link, const char *command,
-                             char *response, size_t capacity)
+static bool exchange_command(elm327_link_t *link, const char *command, char *response,
+                             size_t capacity, uint32_t timeout_ms)
 {
-    return link && link->exchange &&
-           link->exchange(link->context, command, response, capacity) &&
-           memchr(response, '\0', capacity) && strchr(response, '>');
+    // Nunca un comando vacío ni un CR suelto: el ELM327 repetiría el último comando,
+    // que pudo enviar otra aplicación y no pasaría por la política de servicios.
+    if (!link || !link->exchange || !command || strlen(command) < 2 || command[0] == '\r') {
+        return false;
+    }
+    bool ok = link->exchange(link->context, command, response, capacity, timeout_ms) &&
+              memchr(response, '\0', capacity) && strchr(response, '>');
+    link->link_failed = !ok;
+    return ok;
 }
 
-bool elm327_initialize(const elm327_link_t *link)
+bool elm327_initialize(elm327_link_t *link)
 {
-    for (size_t i = 0; i < ELM327_INIT_COMMAND_COUNT; ++i) {
+    if (!link) {
+        return false;
+    }
+    link->searching = false;
+    link->last_status = ELM327_OK;
+
+    bool reset = false;
+    for (unsigned attempt = 0; attempt < ELM327_RESET_ATTEMPTS && !reset; ++attempt) {
+        char raw[128] = {0};
+        reset = exchange_command(link, "ATZ\r", raw, sizeof raw, ELM327_TIMEOUT_RESET_MS) &&
+                contains_token_ci(raw, "ELM327");
+    }
+    if (!reset) {
+        return false;
+    }
+
+    for (size_t i = 1; i < ELM327_INIT_COMMAND_COUNT; ++i) {
         char command[8];
         char raw[128] = {0};
         int written = snprintf(command, sizeof command, "%s\r", ELM327_INIT_COMMANDS[i]);
         if (written < 0 || (size_t)written >= sizeof command ||
-            !exchange_command(link, command, raw, sizeof raw)) {
-            return false;
-        }
-
-        // ATZ devuelve la identificación, mientras que los ajustes confirman con OK.
-        bool accepted = i == 0 ? contains_token_ci(raw, "ELM327") : elm327_is_ok_response(raw);
-        if (!accepted) {
+            !exchange_command(link, command, raw, sizeof raw, ELM327_TIMEOUT_AT_MS) ||
+            !elm327_is_ok_response(raw)) {
             return false;
         }
     }
@@ -135,14 +152,14 @@ elm327_protocol_t elm327_parse_protocol(const char *raw)
     return (elm327_protocol_t)number;
 }
 
-bool elm327_detect_protocol(const elm327_link_t *link, elm327_protocol_t *protocol)
+bool elm327_detect_protocol(elm327_link_t *link, elm327_protocol_t *protocol)
 {
     char raw[32] = {0};
     if (!protocol) {
         return false;
     }
     *protocol = ELM327_PROTOCOL_UNKNOWN;
-    if (!exchange_command(link, "ATDPN\r", raw, sizeof raw)) {
+    if (!exchange_command(link, "ATDPN\r", raw, sizeof raw, ELM327_TIMEOUT_AT_MS)) {
         return false;
     }
     *protocol = elm327_parse_protocol(raw);
@@ -159,6 +176,59 @@ const char *elm327_protocol_label(elm327_protocol_t protocol)
     return protocol <= ELM327_PROTOCOL_USER2_CAN ? PROTOCOLS[protocol].label : "?";
 }
 
+elm327_protocol_t elm327_protocol_from_id(const char *id)
+{
+    for (int p = ELM327_PROTOCOL_UNKNOWN + 1; id && p <= ELM327_PROTOCOL_USER2_CAN; ++p) {
+        if (strcmp(PROTOCOLS[p].id, id) == 0) {
+            return (elm327_protocol_t)p;
+        }
+    }
+    return ELM327_PROTOCOL_UNKNOWN;
+}
+
+bool elm327_select_protocol(elm327_link_t *link, elm327_protocol_t protocol, bool force)
+{
+    char command[12];
+    char raw[64] = {0};
+    if (!link || protocol > ELM327_PROTOCOL_USER2_CAN ||
+        (force && protocol == ELM327_PROTOCOL_UNKNOWN)) {
+        return false;
+    }
+    if (protocol == ELM327_PROTOCOL_UNKNOWN) {
+        snprintf(command, sizeof command, "ATSP0\r");
+    } else {
+        snprintf(command, sizeof command, "ATSP%s%X\r", force ? "" : "A", (unsigned)protocol);
+    }
+    if (!exchange_command(link, command, raw, sizeof raw, ELM327_TIMEOUT_AT_MS) ||
+        !elm327_is_ok_response(raw)) {
+        return false;
+    }
+    link->searching = true;
+    return true;
+}
+
+bool elm327_read_voltage(elm327_link_t *link, double *volts)
+{
+    char raw[48] = {0};
+    if (!volts || !exchange_command(link, "ATRV\r", raw, sizeof raw, ELM327_TIMEOUT_AT_MS)) {
+        return false;
+    }
+    // Busca la línea "12.3V" (puede venir precedida por el eco del comando).
+    for (const char *line = raw; *line != '\0';) {
+        char *end = NULL;
+        double value = strtod(line, &end);
+        if (end != line && isdigit((unsigned char)*line) && (*end == 'V' || *end == 'v') &&
+            (end[1] == '\r' || end[1] == '\n' || end[1] == '\0' || end[1] == '>') &&
+            value >= 0.0 && value <= 40.0) {
+            *volts = value;
+            return true;
+        }
+        line += strcspn(line, "\r\n");
+        line += strspn(line, "\r\n");
+    }
+    return false;
+}
+
 size_t elm327_request(void *context, uint8_t service, const uint8_t *data, size_t data_len,
                       uint8_t *response, size_t capacity)
 {
@@ -167,7 +237,7 @@ size_t elm327_request(void *context, uint8_t service, const uint8_t *data, size_
     // Cabe una respuesta multimarco de unos 100 bytes (DTC de varias ECU, VIN).
     char raw[256] = {0};
     size_t length;
-    if (!response || capacity == 0 || data_len > OBD_MAX_REQUEST_DATA ||
+    if (!context || !response || capacity == 0 || data_len > OBD_MAX_REQUEST_DATA ||
         (data_len > 0 && !data)) {
         return 0;
     }
@@ -183,11 +253,18 @@ size_t elm327_request(void *context, uint8_t service, const uint8_t *data, size_
     }
     snprintf(command + pos, sizeof command - pos, "\r");
 
-    if (!exchange_command(context, command, raw, sizeof raw) ||
-        elm327_parse_hex_response(raw, response, capacity, &length) != ELM327_OK) {
+    elm327_link_t *link = context;
+    uint32_t timeout = link->searching ? ELM327_TIMEOUT_SEARCH_MS : ELM327_TIMEOUT_OBD_MS;
+    if (!exchange_command(link, command, raw, sizeof raw, timeout)) {
+        link->last_status = ELM327_ERR_LINK;
         return 0;
     }
-    return length;
+    link->last_status = elm327_parse_hex_response(raw, response, capacity, &length);
+    // El protocolo queda establecido en cuanto el bus responde (datos o NO DATA).
+    if (link->last_status == ELM327_OK || link->last_status == ELM327_ERR_NO_DATA) {
+        link->searching = false;
+    }
+    return link->last_status == ELM327_OK ? length : 0;
 }
 
 elm327_status_t elm327_parse_hex_response(const char *raw,
@@ -213,7 +290,8 @@ elm327_status_t elm327_parse_hex_response(const char *raw,
     if (contains_token_ci(raw, "UNABLE TO CONNECT")) {
         return ELM327_ERR_UNABLE_TO_CONNECT;
     }
-    if (contains_token_ci(raw, "BUS INIT") || contains_token_ci(raw, "CAN ERROR") ||
+    if ((contains_token_ci(raw, "BUS INIT") && contains_token_ci(raw, "ERROR")) ||
+        contains_token_ci(raw, "CAN ERROR") ||
         contains_token_ci(raw, "BUS ERROR") || contains_token_ci(raw, "DATA ERROR")) {
         return ELM327_ERR_BUS_ERROR;
     }
@@ -263,6 +341,10 @@ elm327_status_t elm327_parse_hex_response(const char *raw,
             continue;
         }
 
+        // Omitir "BUS INIT: ...OK" (ATSP3/4/5); "...ERROR" ya se detectó arriba.
+        if (len >= 8 && strncmp(line_start, "BUS INIT", 8) == 0) {
+            continue;
+        }
         if (len == 3 && count == 0 && multiframe_total < 0 && hex_value(line_start[0]) >= 0 &&
             hex_value(line_start[1]) >= 0 && hex_value(line_start[2]) >= 0) {
             multiframe_total = (hex_value(line_start[0]) << 8) |

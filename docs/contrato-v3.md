@@ -4,7 +4,7 @@
 
 ## Problema
 
-El contrato v2 tiene campos fijos (`rpm`, `speed_kmh`, `coolant_c`) y un único `source`. Eso funciona para tres PIDs del servicio 01, pero no escala:
+El contrato v2 tiene campos fijos (`rpm`, `speed_kmh`, `coolant_c` y el opcional `battery_v`) y un único `source`. Eso funciona para tres PIDs del servicio 01, pero no escala:
 
 - Cada parámetro nuevo obliga a cambiar el esquema, el serializador C, los tipos de TypeScript y la tabla SQLite.
 - No se puede expresar que un mismo valor venga de fuentes distintas según el vehículo: el servicio 01 en el Aveo, J1979-2 en un vehículo nuevo o un perfil ampliado en la RAV4.

@@ -10,9 +10,14 @@ typedef struct {
     double rpm;
     double speed_kmh;
     double coolant_c;
+    // Voltaje en el conector (ATRV, parámetro vehicle.battery_voltage). Opcional: lo
+    // completa quien tenga acceso al adaptador; telemetry_collect lo deja ausente.
+    bool has_battery_v;
+    double battery_v;
 } telemetry_sample_t;
 
-// Lee RPM, velocidad y temperatura. Solo modifica sample si las tres lecturas son válidas.
+// Lee RPM, velocidad y temperatura. Solo modifica sample si las tres lecturas son válidas
+// (y entonces deja el voltaje ausente).
 bool telemetry_collect(const obd_transport_t *transport, unsigned sequence, telemetry_sample_t *sample);
 
 // Obtiene una muestra simulada decodificada a partir del paso indicado.

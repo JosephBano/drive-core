@@ -23,6 +23,8 @@ export interface TelemetrySampleV2 {
   rpm: number;
   speed_kmh: number;
   coolant_c: number;
+  /** Voltaje en el conector (ATRV); ausente si el adaptador no lo informa. */
+  battery_v?: number;
   gnss: GnssFix;
   dtcs: string[];
 }

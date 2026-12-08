@@ -43,7 +43,9 @@ Si en el futuro se ofrece borrar DTC, sería una acción manual desde la app, co
 
 ## Comportamiento en el bus
 
-- **Cadencia limitada:** se respeta un intervalo mínimo entre solicitudes (para KWP2000, P3min ≥ 55 ms) y un máximo de solicitudes por segundo configurable. La cadencia actual es de 1 muestra/s con 3 PIDs.
+- **Cadencia limitada:** toda solicitud pasa por `obd_limiter` (`firmware/main/obd_limiter.c`), que espera al menos 60 ms desde el fin de la respuesta anterior (KWP2000 exige P3min ≥ 55 ms) y admite como máximo 10 solicitudes en cualquier ventana de 1 s. Ambos valores son configurables; el tope por segundo no puede superar 20. `tests/obd_limiter_test.c` recorre telemetría, DTC y VIN con un reloj simulado y comprueba los dos límites. La cadencia actual es de 1 muestra/s con 3 PIDs, más `03`/`07`/`0A` cada minuto.
+- **Sin martillar al reconectar:** si el adaptador no responde, el enlace cae o el bus contesta `UNABLE TO CONNECT` o `BUS ERROR`, la sesión (`elm327_session.c`) se desconecta y reintenta con espera creciente (1 s, 2 s, 4 s… hasta 60 s) sin tocar el enlace mientras espera. Un `NO DATA` en un PID no cuenta como pérdida de conexión.
+- **Nunca un `\r` suelto:** ante una línea vacía el ELM327 repite el último comando, que podría haber enviado otra app (p. ej. `04`) sin pasar por la política. El controlador rechaza comandos vacíos o que empiecen con `\r`; para vaciar la entrada se lee sin transmitir.
 - **Direccionamiento:** las solicitudes legisladas usan la dirección funcional (`0x7DF` en CAN de 11 bits). Las solicitudes ampliadas usan la dirección física del módulo indicada en el perfil.
 - **Escucha pasiva:** cuando se use TWAI, la captura se hace en modo **listen-only**: el ESP32 no transmite ni confirma tramas (ACK) y no puede alterar el bus.
 - **Sin inyección:** DriveCore nunca transmite tramas de difusión ni imita a otros módulos.

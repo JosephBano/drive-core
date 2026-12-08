@@ -36,6 +36,20 @@ C, además de las muestras de `tests/fixtures/`. `make simulate TELEMETRY_VERSIO
 GNSS simulado y DTC leídos por el servicio 03. El esquema SQLite se prueba en memoria con claves
 foráneas activadas.
 
+## Con un adaptador ELM327 real
+
+En Linux, con un adaptador ELM327 Bluetooth clásico (SPP) emparejado:
+
+```sh
+make live-rfcomm MAC=AA:BB:CC:DD:EE:FF SAMPLES=10
+```
+
+La herramienta usa el mismo código que el firmware: política de servicios, limitador de cadencia,
+reconexión con espera creciente y telemetría v2 con el voltaje del conector (`ATRV`). La primera
+conexión busca el protocolo (`ATSP0`); el detectado se guarda por VIN en `build/host/protocols.txt`
+y las siguientes conexiones lo prueban primero. Ese archivo contiene el VIN, que es dato personal:
+no lo compartas.
+
 ## Simular un ESP32 en el navegador
 
 ```sh

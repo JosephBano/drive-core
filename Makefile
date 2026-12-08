@@ -10,11 +10,13 @@ QUIET_POLICY := -DDRIVECORE_OBD_POLICY_SILENT
 
 .PHONY: test test-contracts test-mobile simulate live-rfcomm
 
-test: $(BIN)/alerts_test $(BIN)/obd_test $(BIN)/obd_request_test $(BIN)/dtc_test $(BIN)/obd_policy_test $(BIN)/obd_policy_extended_test $(BIN)/gnss_test $(BIN)/elm327_test $(BIN)/telemetry_test $(BIN)/sync_proto_test $(BIN)/simulate
+test: $(BIN)/alerts_test $(BIN)/obd_test $(BIN)/obd_request_test $(BIN)/dtc_test $(BIN)/obd_limiter_test $(BIN)/elm327_session_test $(BIN)/obd_policy_test $(BIN)/obd_policy_extended_test $(BIN)/gnss_test $(BIN)/elm327_test $(BIN)/telemetry_test $(BIN)/sync_proto_test $(BIN)/simulate
 	$(BIN)/alerts_test
 	$(BIN)/obd_test
 	$(BIN)/obd_request_test
 	$(BIN)/dtc_test
+	$(BIN)/obd_limiter_test
+	$(BIN)/elm327_session_test
 	$(BIN)/obd_policy_test
 	$(BIN)/obd_policy_extended_test
 	$(BIN)/gnss_test
@@ -53,6 +55,12 @@ $(BIN)/obd_request_test: tests/obd_request_test.c $(CORE)/obd.c $(CORE)/obd.h $(
 $(BIN)/dtc_test: tests/dtc_test.c $(addprefix $(CORE)/,dtc_monitor.c dtc_monitor.h obd.c obd.h) $(POLICY) | $(BIN)
 	$(CC) $(CFLAGS) -I$(CORE) $(filter %.c,$^) -o $@
 
+$(BIN)/obd_limiter_test: tests/obd_limiter_test.c $(addprefix $(CORE)/,obd_limiter.c obd_limiter.h obd.c obd.h telemetry.c telemetry.h gnss.c gnss.h dtc_monitor.c dtc_monitor.h) $(POLICY) | $(BIN)
+	$(CC) $(CFLAGS) $(QUIET_POLICY) -I$(CORE) $(filter %.c,$^) -lm -o $@
+
+$(BIN)/elm327_session_test: tests/elm327_session_test.c $(addprefix $(CORE)/,elm327_session.c elm327_session.h protocol_memory.c protocol_memory.h elm327.c elm327.h obd.c obd.h) $(POLICY) | $(BIN)
+	$(CC) $(CFLAGS) -I$(CORE) $(filter %.c,$^) -o $@
+
 # La prueba lee docs/seguridad.md: se recompila si cambia la tabla.
 
 $(BIN)/obd_policy_test: tests/obd_policy_test.c $(POLICY) docs/seguridad.md | $(BIN)
@@ -79,13 +87,15 @@ $(BIN)/simulate: tests/simulate.c $(addprefix $(CORE)/,obd.c obd.h telemetry.c t
 $(BIN)/simulate_status: tests/simulate_status.c $(addprefix $(CORE)/,sync_proto.c sync_proto.h elm327.c elm327.h obd.h) $(POLICY) | $(BIN)
 	$(CC) $(CFLAGS) -I$(CORE) $(filter %.c,$^) -o $@
 
-$(BIN)/elm327_rfcomm: tools/elm327_rfcomm.c $(addprefix $(CORE)/,elm327.c elm327.h obd.c obd.h telemetry.c telemetry.h gnss.c gnss.h dtc_monitor.c dtc_monitor.h) $(POLICY) | $(BIN)
+$(BIN)/elm327_rfcomm: tools/elm327_rfcomm.c $(addprefix $(CORE)/,elm327.c elm327.h elm327_session.c elm327_session.h obd.c obd.h obd_limiter.c obd_limiter.h protocol_memory.c protocol_memory.h telemetry.c telemetry.h gnss.c gnss.h dtc_monitor.c dtc_monitor.h) $(POLICY) | $(BIN)
 	$(CC) $(CFLAGS) -I$(CORE) $(filter %.c,$^) -lm -o $@
 
 MAC ?=
 SAMPLES ?= 10
+# Protocolo aprendido por VIN: dato personal, queda en build/ (ignorado por git).
+PROTOCOL_FILE ?= $(BIN)/protocols.txt
 live-rfcomm: $(BIN)/elm327_rfcomm
-	@$(BIN)/elm327_rfcomm --mac "$(MAC)" --samples "$(SAMPLES)"
+	@$(BIN)/elm327_rfcomm --mac "$(MAC)" --samples "$(SAMPLES)" --protocol-file "$(PROTOCOL_FILE)"
 
 $(BIN):
 	mkdir -p $@

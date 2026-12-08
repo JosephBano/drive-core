@@ -1,0 +1,144 @@
+// Pruebas del limitador de cadencia (M0.5, issue #9) con reloj simulado.
+
+#include "dtc_monitor.h"
+#include "obd_limiter.h"
+#include "obd_policy.h"
+#include "telemetry.h"
+
+#include <assert.h>
+#include <string.h>
+
+// Reloj simulado: sleep avanza el tiempo; cada solicitud al vehículo tarda RESPONSE_MS.
+typedef struct {
+    uint32_t now;
+    uint32_t slept;
+} fake_clock_t;
+
+static uint32_t fake_now(void *context)
+{
+    return ((fake_clock_t *)context)->now;
+}
+
+static void fake_sleep(void *context, uint32_t ms)
+{
+    fake_clock_t *clock = context;
+    clock->now += ms;
+    clock->slept += ms;
+}
+
+enum { RESPONSE_MS = 40, MAX_CALLS = 256 };
+
+// Vehículo falso: responde a 01, 03, 07, 0A y 09 02, y anota cuándo empezó y terminó
+// cada solicitud.
+typedef struct {
+    fake_clock_t *clock;
+    uint32_t start[MAX_CALLS];
+    uint32_t end[MAX_CALLS];
+    unsigned calls;
+} vehicle_t;
+
+static size_t vehicle_request(void *context, uint8_t service, const uint8_t *data,
+                              size_t data_len, uint8_t *response, size_t capacity)
+{
+    vehicle_t *vehicle = context;
+    assert(vehicle->calls < MAX_CALLS);
+    vehicle->start[vehicle->calls] = vehicle->clock->now;
+    vehicle->clock->now += RESPONSE_MS;
+    vehicle->end[vehicle->calls] = vehicle->clock->now;
+    ++vehicle->calls;
+
+    if (service == 0x09) {
+        static const uint8_t vin[] = {0x49, 0x02, 0x01, '1', 'D', '4', 'G', 'P', '0', '0', 'R',
+                                      '5',  '5',  'B',  '1', '2', '3', '4', '5', '6'};
+        assert(capacity >= sizeof vin);
+        memcpy(response, vin, sizeof vin);
+        return sizeof vin;
+    }
+    unsigned step = 3;
+    return obd_simulated_request(&step, service, data, data_len, response, capacity);
+}
+
+static void check_wait(void)
+{
+    fake_clock_t clock = {1000, 0};
+    vehicle_t vehicle = {&clock, {0}, {0}, 0};
+    obd_limiter_t limiter;
+    const obd_transport_t inner = {vehicle_request, &vehicle};
+    const obd_clock_t fake = {fake_now, fake_sleep, &clock};
+    assert(obd_limiter_init(&limiter, inner, fake, 60, 4));
+
+    // Primera solicitud: sin espera.
+    assert(obd_limiter_wait_ms(&limiter, clock.now) == 0);
+    uint8_t response[8];
+    const uint8_t pid = 0x0C;
+    const obd_transport_t transport = obd_limiter_transport(&limiter);
+    size_t length;
+    assert(obd_request(&transport, 0x01, &pid, 1, response, sizeof response, &length) == OBD_OK);
+    // P3min desde el final de la respuesta anterior.
+    assert(obd_limiter_wait_ms(&limiter, clock.now) == 60);
+    assert(obd_limiter_wait_ms(&limiter, clock.now + 59) == 1);
+    assert(obd_limiter_wait_ms(&limiter, clock.now + 60) == 0);
+
+    // Argumentos inválidos.
+    assert(!obd_limiter_init(&limiter, inner, fake, 60, OBD_LIMITER_MAX_RATE + 1));
+    const obd_clock_t no_clock = {NULL, NULL, NULL};
+    assert(!obd_limiter_init(&limiter, inner, no_clock, 60, 4));
+    assert(!obd_limiter_init(NULL, inner, fake, 60, 4));
+}
+
+// Ninguna ruta de código supera la cadencia: telemetría, DTC y VIN pasan por el mismo
+// limitador y entre todas respetan el intervalo mínimo y el máximo por segundo.
+static void check_all_paths(uint32_t min_interval_ms, unsigned max_per_second)
+{
+    fake_clock_t clock = {5000, 0};
+    vehicle_t vehicle = {&clock, {0}, {0}, 0};
+    obd_limiter_t limiter;
+    const obd_transport_t inner = {vehicle_request, &vehicle};
+    const obd_clock_t fake = {fake_now, fake_sleep, &clock};
+    assert(obd_limiter_init(&limiter, inner, fake, min_interval_ms, max_per_second));
+    const obd_transport_t transport = obd_limiter_transport(&limiter);
+
+    dtc_monitor_t monitor;
+    dtc_monitor_init(&monitor, 2000, 1000);
+    char vin[OBD_VIN_LENGTH + 1];
+    assert(obd_read_vin(&transport, vin) == OBD_OK);
+    for (unsigned sample = 0; sample < 20; ++sample) {
+        telemetry_sample_t collected;
+        assert(telemetry_collect(&transport, sample, &collected));
+        dtc_monitor_poll(&monitor, &transport, clock.now);
+        // Sin espera entre muestras: el limitador es lo único que frena.
+    }
+    // Un servicio bloqueado no llega al vehículo ni consume cadencia.
+    uint8_t response[8];
+    size_t length;
+    unsigned before = vehicle.calls;
+    assert(obd_request(&transport, 0x04, NULL, 0, response, sizeof response, &length) ==
+           OBD_ERR_REJECTED);
+    assert(vehicle.calls == before);
+
+    assert(vehicle.calls > 60);
+    for (unsigned i = 1; i < vehicle.calls; ++i) {
+        assert(vehicle.start[i] - vehicle.end[i - 1] >= min_interval_ms);
+    }
+    if (max_per_second > 0) {
+        for (unsigned i = 0; i < vehicle.calls; ++i) {
+            unsigned in_window = 0;
+            for (unsigned j = i; j < vehicle.calls && vehicle.start[j] - vehicle.start[i] < 1000; ++j) {
+                ++in_window;
+            }
+            assert(in_window <= max_per_second);
+        }
+    }
+    assert(clock.slept > 0);
+}
+
+int main(void)
+{
+    check_wait();
+    check_all_paths(OBD_LIMITER_DEFAULT_MIN_INTERVAL_MS, OBD_LIMITER_DEFAULT_MAX_PER_SECOND);
+    check_all_paths(55, 0);  // solo P3min de KWP2000
+    check_all_paths(0, 3);   // solo el máximo por segundo
+    check_all_paths(100, 5); // ambos a la vez
+    assert(OBD_LIMITER_DEFAULT_MIN_INTERVAL_MS >= 55);
+    return 0;
+}
