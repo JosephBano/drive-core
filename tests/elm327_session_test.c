@@ -187,6 +187,16 @@ static void check_identify(void)
     assert(elm327_session_identify(&session, &transport));
     assert(session.identified && session.vin[0] == '\0'); // sin VIN: no es error
 
+    // Reposo: suelta la sesión sin espera; al despertar reinicia e identifica de nuevo.
+    expect(&script, "010C\r", NULL);
+    assert(!sample(&link, 0x0C));
+    elm327_session_report(&session, false, 1300);
+    assert(session.failures > 0 && session.retry_at_ms > 1301);
+    elm327_session_suspend(&session);
+    assert(!session.connected && !session.identified && session.failures == 0);
+    expect_init(&script, "ATSPA5\r");
+    assert(elm327_session_ensure(&session, 1301));
+
     // Sin conexión no identifica.
     elm327_session_t idle;
     elm327_session_init(&idle, &link, ELM327_PROTOCOL_UNKNOWN, 1000, 60000);

@@ -45,7 +45,8 @@ make live-rfcomm MAC=AA:BB:CC:DD:EE:FF SAMPLES=10
 ```
 
 La herramienta usa el mismo código que el firmware: política de servicios, limitador de cadencia,
-reconexión con espera creciente y telemetría v2 con el voltaje del conector (`ATRV`). La primera
+reconexión con espera creciente, reposo con motor apagado y telemetría v2 con el voltaje del
+conector (`ATRV`). La primera
 conexión busca el protocolo (`ATSP0`); el detectado se guarda por VIN en `build/host/protocols.txt`
 y las siguientes conexiones lo prueban primero. Ese archivo contiene el VIN, que es dato personal:
 no lo compartas.
@@ -62,6 +63,8 @@ copia `drivecore.ino` a `sketch.ino` y añade los archivos `.c`, `.cpp` y `.h` e
 Copia `diagram.json` y agrega las librerías de `libraries.txt` desde el Library Manager.
 Al pulsar ▶, el monitor serie emite JSONL `telemetry-v2`, la pantalla OLED muestra el estado, el protocolo y las alertas,
 la microSD registra `/telemetry.jsonl` y el buzzer avisa cuando hay una alerta con audio activo.
+El segundo interruptor simula la llave: al bajarlo la ECU deja de responder, la OLED muestra
+`APAGADO?` y, unos 30 s después, `REPOSO`. Al subirlo vuelve a leer en menos de 10 s.
 También puedes compilar el mismo sketch con Arduino CLI si tienes instalado el core ESP32 y las librerías.
 
 ```sh

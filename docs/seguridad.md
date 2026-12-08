@@ -52,7 +52,18 @@ Si en el futuro se ofrece borrar DTC, sería una acción manual desde la app, co
 
 ## Reposo y batería
 
-- Con el motor apagado (una serie de solicitudes sin respuesta **y** voltaje bajo el umbral configurado, p. ej. < 13,0 V durante N segundos), DriveCore **deja de consultar** para que los módulos puedan dormirse. El voltaje no basta por sí solo: con el motor en ralentí y cargas como el desempañador o las luces puede bajar de 12 V (ver [vehiculos.md](vehiculos.md)).
+- Con el motor apagado, DriveCore **deja de consultar** para que los módulos puedan dormirse. Lo decide `power_monitor` (`firmware/main/power_monitor.c`):
+
+  | Estado | Qué hace | Pasa a |
+  | --- | --- | --- |
+  | Activo | Muestras OBD a la cadencia normal, `ATRV` en cada muestra | Sospecha, si el OBD calla o responde RPM = 0, **y** el voltaje es < 13,0 V |
+  | Sospecha de apagado | Sigue muestreando, sin leer DTC | Activo, si desaparece el indicio; Reposo, si dura 30 s y, cuando el OBD calla, tras 5 solicitudes seguidas sin respuesta |
+  | Reposo | Ninguna solicitud OBD; `ATRV` cada 10 s (lo mide el adaptador, sin tráfico en el bus) | Activo, si el voltaje llega a 13,2 V, sube ≥ 0,4 V sobre el mínimo de las últimas 3 lecturas (30 s) o el GNSS marca ≥ 10 km/h |
+
+  Con una muestra por segundo, se deja de consultar 30 s después de quitar la llave (prueba en `tests/power_monitor_test.c`). En el Aveo cada intento sin llave tarda ~10 s (búsqueda de protocolo de 7 s hasta `UNABLE TO CONNECT` más la espera de reconexión), así que decide la quinta solicitud. Todos los valores son configurables (`POWER_CONFIG_DEFAULT`).
+- El voltaje no basta por sí solo: con el motor en ralentí y cargas como el desempañador o las luces puede bajar de 12 V (ver [vehiculos.md](vehiculos.md)). Por eso hace falta además el indicio OBD, y el voltaje se usa sobre todo para **despertar**. Tampoco basta un umbral absoluto para despertar: con la batería baja, el Aveo en ralentí no pasó de 12,6 V. Lo que delata el arranque es el salto (+0,5 V en 10 s, +1 V en 20 s); la recuperación de la batería tras quitar cargas es mucho más lenta (~0,1 V/min).
+- Si el adaptador no informa el voltaje, decide solo el indicio OBD. En reposo se sondea entonces el RPM una vez cada 5 minutos (`obd_probe_ms`; 0 lo desactiva), porque no hay otra forma de saber que el motor arrancó salvo el GNSS.
+- Vehículos con *start-stop*: un semáforo de más de 30 s con el motor detenido puede llevar al reposo; al arrancar, el alternador despierta al dispositivo en menos de 10 s.
 - El dispositivo entra en bajo consumo y sigue registrando solo lo que no despierta al vehículo (GNSS opcional).
 - El objetivo de consumo en reposo se medirá y documentará en la Fase 3.
 

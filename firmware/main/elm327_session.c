@@ -72,6 +72,15 @@ void elm327_session_report(elm327_session_t *session, bool sample_ok, uint32_t n
     }
 }
 
+void elm327_session_suspend(elm327_session_t *session)
+{
+    if (session) {
+        session->connected = false;
+        session->identified = false;
+        session->failures = 0;
+    }
+}
+
 bool elm327_session_identify(elm327_session_t *session, const obd_transport_t *transport)
 {
     if (!session || !session->link || !session->connected || session->identified) {

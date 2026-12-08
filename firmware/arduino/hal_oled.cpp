@@ -68,8 +68,16 @@ void render(const char *firmware_version, const Status &status)
     display.setCursor(0, 13);
     char pulse = (status.obd_pulse) ? '*' : ' ';
     // Durante la conexión se ve el protocolo detectado (o "?" mientras se busca).
-    display.printf("OBD : %s %c %.5s", status.obd_reading ? "LEYENDO" : "ESPERA ", pulse,
-                   status.protocol_label ? status.protocol_label : "?");
+    if (status.sleeping) {
+        // Reposo: no se consulta el vehículo; solo se vigila el voltaje (ATRV).
+        display.print("OBD : REPOSO   ATRV");
+    } else if (status.engine_off_suspected) {
+        display.printf("OBD : APAGADO? %c %.5s", pulse,
+                       status.protocol_label ? status.protocol_label : "?");
+    } else {
+        display.printf("OBD : %s %c %.5s", status.obd_reading ? "LEYENDO" : "ESPERA ", pulse,
+                       status.protocol_label ? status.protocol_label : "?");
+    }
 
     // Estado de conexión móvil y sincronización
     display.setCursor(0, 23);

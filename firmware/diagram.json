@@ -7,7 +7,8 @@
     { "type": "board-ssd1306", "id": "oled1", "top": -140, "left": 220, "attrs": { "i2cAddress": "0x3c" } },
     { "type": "wokwi-microsd-card", "id": "sd1", "top": 60, "left": 220, "attrs": {} },
     { "type": "wokwi-buzzer", "id": "bz1", "top": 40, "left": -170, "attrs": { "mode": "smooth", "volume": "0.3" } },
-    { "type": "wokwi-slide-switch", "id": "sw_mute", "top": 145, "left": -155, "attrs": {} }
+    { "type": "wokwi-slide-switch", "id": "sw_mute", "top": 145, "left": -155, "attrs": {} },
+    { "type": "wokwi-slide-switch", "id": "sw_engine", "top": 145, "left": -75, "attrs": {} }
   ],
   "connections": [
     [ "esp:TX", "$serialMonitor:RX", "", [] ],
@@ -26,7 +27,10 @@
     [ "bz1:2", "esp:25", "yellow", [] ],
     [ "sw_mute:1", "esp:3V3", "red", [] ],
     [ "sw_mute:2", "esp:26", "cyan", [] ],
-    [ "sw_mute:3", "esp:GND.1", "black", [] ]
+    [ "sw_mute:3", "esp:GND.1", "black", [] ],
+    [ "sw_engine:1", "esp:3V3", "red", [] ],
+    [ "sw_engine:2", "esp:27", "orange", [] ],
+    [ "sw_engine:3", "esp:GND.1", "black", [] ]
   ],
   "serialMonitor": {
     "display": "auto"

@@ -4,6 +4,7 @@
 #include "elm327.h"
 #include "elm327_session.h"
 #include "obd_limiter.h"
+#include "power_monitor.h"
 #include "protocol_memory.h"
 #include "telemetry.h"
 
@@ -491,86 +492,140 @@ int main(int argc, char **argv)
     unsigned seq = 0;
     unsigned logged_failures = 0;
     uint64_t connected_at = 0;
+    power_monitor_t power;
+    const power_config_t power_config = POWER_CONFIG_DEFAULT;
+    power_monitor_init(&power, &power_config);
+    power_state_t power_state = POWER_ACTIVE;
 
     while (!g_stop && (samples == 0 || seq < samples)) {
         uint64_t cycle_start = monotonic_ms();
+        uint32_t now = (uint32_t)cycle_start;
+        power_action_t action = power_monitor_next(&power, now);
+        power_input_t input = {0};
+        bool emitted = false;
 
-        bool was_connected = session.connected;
-        if (!elm327_session_ensure(&session, (uint32_t)cycle_start)) {
-            if (session.failures != logged_failures) {
-                fprintf(stderr, "Adaptador sin respuesta; reintento en %u ms.\n",
-                        (unsigned)elm327_session_backoff_ms(&session));
-                logged_failures = session.failures;
+        if (action == POWER_ACTION_WAIT) {
+            power_monitor_update(&power, NULL, now);
+        } else if (action == POWER_ACTION_PROBE_VOLTAGE) {
+            // Reposo: solo ATRV, que mide el adaptador sin tráfico en el bus.
+            input.has_voltage = elm327_read_voltage(&link, &input.voltage_v);
+            power_monitor_update(&power, &input, now);
+            if (verbose || power.state != POWER_SLEEP) {
+                fprintf(stderr, "Reposo: ATRV %s\n", input.has_voltage ? "leído" : "sin respuesta");
             }
-            sleep_ms(200);
-            continue;
-        }
-        if (!was_connected) {
-            connected_at = monotonic_ms();
-            char raw[64];
-            if (rfcomm_exchange(&ctx, "ATI\r", raw, sizeof raw, ELM327_TIMEOUT_AT_MS)) {
-                raw[strcspn(raw, "\r>")] = '\0';
-                fprintf(stderr, "Adaptador: %s\n", raw);
+        } else {
+            unsigned failures_before = session.failures;
+            bool was_connected = session.connected;
+            if (!elm327_session_ensure(&session, now)) {
+                // Un intento fallido de conectar cuenta como silencio; la espera no.
+                if (session.failures != failures_before) {
+                    input.obd_tried = true;
+                }
+                if (session.failures != logged_failures) {
+                    fprintf(stderr, "Adaptador sin respuesta; reintento en %u ms.\n",
+                            (unsigned)elm327_session_backoff_ms(&session));
+                    logged_failures = session.failures;
+                }
+                power_monitor_update(&power, input.obd_tried ? &input : NULL, now);
+            } else {
+                if (!was_connected) {
+                    connected_at = monotonic_ms();
+                    char raw[64];
+                    if (rfcomm_exchange(&ctx, "ATI\r", raw, sizeof raw, ELM327_TIMEOUT_AT_MS)) {
+                        raw[strcspn(raw, "\r>")] = '\0';
+                        fprintf(stderr, "Adaptador: %s\n", raw);
+                    }
+                }
+
+                telemetry_sample_t sample;
+                bool ok;
+                if (action == POWER_ACTION_PROBE_OBD) {
+                    // Reposo sin voltaje: una sola solicitud (RPM), muy espaciada.
+                    uint8_t response[8];
+                    size_t length = 0;
+                    ok = obd_request_pid(&transport, 0x0C, response, sizeof response, &length) ==
+                             OBD_OK &&
+                         obd_decode(0x0C, response, length, &sample.rpm);
+                } else {
+                    ok = telemetry_collect(&transport, seq, &sample);
+                }
+                elm327_session_report(&session, ok, (uint32_t)monotonic_ms());
+                input.obd_tried = true;
+                input.obd_ok = ok;
+                input.rpm = ok ? sample.rpm : 0.0;
+                // ATRV en cada muestra, también si el OBD calla: es el indicio de apagado.
+                input.has_voltage = elm327_read_voltage(&link, &input.voltage_v);
+                power_monitor_update(&power, &input, (uint32_t)monotonic_ms());
+
+                if (!ok) {
+                    if (g_stop) {
+                        break;
+                    }
+                    fprintf(stderr, "Aviso: falló la lectura OBD-II (%s)%s\n",
+                            status_name(link.last_status),
+                            session.connected ? "." : "; se reconectará.");
+                } else if (action == POWER_ACTION_SAMPLE) {
+                    logged_failures = 0;
+                    sample.has_battery_v = input.has_voltage;
+                    sample.battery_v = input.has_voltage ? input.voltage_v : 0.0;
+
+                    // Identificación tras la primera muestra (con ATSP0 el protocolo se
+                    // detecta ahí).
+                    if (elm327_session_identify(&session, &transport)) {
+                        fprintf(stderr, "Primera respuesta en %llu ms.\n",
+                                (unsigned long long)(monotonic_ms() - connected_at));
+                        fprintf(stderr, "Protocolo: %s (%s)\n",
+                                elm327_protocol_id(session.protocol),
+                                elm327_protocol_label(session.protocol));
+                        fprintf(stderr, "VIN:       %s\n",
+                                session.vin[0] ? session.vin : "no disponible");
+                        if (protocol_file &&
+                            protocol_memory_remember(&memory, session.vin, session.protocol)) {
+                            save_protocol_memory(protocol_file, &memory);
+                            fprintf(stderr, "Protocolo guardado en %s\n", protocol_file);
+                        }
+                    }
+
+                    // DTC al iniciar y luego cada --dtc-interval-ms, no en cada muestra.
+                    if (power.state == POWER_ACTIVE &&
+                        dtc_monitor_poll(&dtc_monitor, &transport, (uint32_t)monotonic_ms())) {
+                        log_dtc_list("almacenados (03)", &dtc_monitor.stored);
+                        log_dtc_list("pendientes (07)", &dtc_monitor.pending);
+                        log_dtc_list("permanentes (0A)", &dtc_monitor.permanent);
+                    }
+
+                    // contracts/telemetry-v2.schema.json con el serializador del firmware.
+                    char line[512];
+                    int written = telemetry_format_json_v2(
+                        &sample, "obd2", NULL, dtc_monitor.stored.codes[0],
+                        dtc_monitor.stored.count, line, sizeof line);
+                    if (written > 0 && (size_t)written < sizeof line) {
+                        puts(line);
+                        fflush(stdout);
+                    }
+                    ++seq;
+                    emitted = true;
+                }
             }
         }
 
-        telemetry_sample_t sample;
-        bool ok = telemetry_collect(&transport, seq, &sample);
-        elm327_session_report(&session, ok, (uint32_t)monotonic_ms());
-        if (!ok) {
-            if (g_stop) {
-                break;
+        if (power.state != power_state) {
+            fprintf(stderr, "Estado: %s -> %s\n", power_state_name(power_state),
+                    power_state_name(power.state));
+            if (power.state == POWER_SLEEP) {
+                // Deja de consultar: al despertar se reinicia el adaptador y se identifica.
+                elm327_session_suspend(&session);
+                fprintf(stderr, "Reposo: sin consultas OBD; ATRV cada %u ms.\n",
+                        (unsigned)power_config.voltage_probe_ms);
             }
-            fprintf(stderr, "Aviso: falló la lectura OBD-II (%s)%s\n",
-                    status_name(link.last_status),
-                    session.connected ? "." : "; se reconectará.");
-            sleep_ms(interval_ms);
-            continue;
-        }
-        logged_failures = 0;
-
-        // Identificación tras la primera muestra (con ATSP0 el protocolo se detecta ahí).
-        if (elm327_session_identify(&session, &transport)) {
-            fprintf(stderr, "Primera respuesta en %llu ms.\n",
-                    (unsigned long long)(monotonic_ms() - connected_at));
-            fprintf(stderr, "Protocolo: %s (%s)\n", elm327_protocol_id(session.protocol),
-                    elm327_protocol_label(session.protocol));
-            fprintf(stderr, "VIN:       %s\n", session.vin[0] ? session.vin : "no disponible");
-            if (protocol_file &&
-                protocol_memory_remember(&memory, session.vin, session.protocol)) {
-                save_protocol_memory(protocol_file, &memory);
-                fprintf(stderr, "Protocolo guardado en %s\n", protocol_file);
-            }
+            power_state = power.state;
         }
 
-        // ATRV: voltaje en el conector, sin tráfico en el bus del vehículo.
-        double volts;
-        if (elm327_read_voltage(&link, &volts)) {
-            sample.has_battery_v = true;
-            sample.battery_v = volts;
-        }
-
-        // DTC al iniciar y luego cada --dtc-interval-ms, no en cada muestra.
-        if (dtc_monitor_poll(&dtc_monitor, &transport, (uint32_t)monotonic_ms())) {
-            log_dtc_list("almacenados (03)", &dtc_monitor.stored);
-            log_dtc_list("pendientes (07)", &dtc_monitor.pending);
-            log_dtc_list("permanentes (0A)", &dtc_monitor.permanent);
-        }
-
-        // contracts/telemetry-v2.schema.json con el serializador del firmware.
-        char line[512];
-        int written = telemetry_format_json_v2(&sample, "obd2", NULL, dtc_monitor.stored.codes[0],
-                                               dtc_monitor.stored.count, line, sizeof line);
-        if (written > 0 && (size_t)written < sizeof line) {
-            puts(line);
-            fflush(stdout);
-        }
-
-        ++seq;
         if (samples == 0 || seq < samples) {
             uint64_t elapsed = monotonic_ms() - cycle_start;
-            if (elapsed < interval_ms) {
-                sleep_ms(interval_ms - elapsed);
+            uint64_t period = emitted || action == POWER_ACTION_SAMPLE ? interval_ms : 200;
+            if (elapsed < period) {
+                sleep_ms(period - elapsed);
             }
         }
     }

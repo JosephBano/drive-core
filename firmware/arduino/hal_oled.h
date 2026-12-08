@@ -20,6 +20,9 @@ struct Status {
     alert_t alert;
     // Protocolo OBD (elm327_protocol_label, hasta 5 caracteres); nullptr = sin detectar.
     const char *protocol_label;
+    // Reposo con motor apagado (power_monitor): sospecha y reposo sin consultas OBD.
+    bool engine_off_suspected;
+    bool sleeping;
 };
 
 void begin(const char *firmware_version);

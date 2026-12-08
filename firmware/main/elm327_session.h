@@ -42,6 +42,10 @@ bool elm327_session_ensure(elm327_session_t *session, uint32_t now_ms);
 // desconecta; un NO DATA en un PID no cuenta.
 void elm327_session_report(elm327_session_t *session, bool sample_ok, uint32_t now_ms);
 
+// Reposo: suelta la sesión sin contar un fallo. Al despertar se reinicia el adaptador y
+// se vuelve a identificar el vehículo, sin espera.
+void elm327_session_suspend(elm327_session_t *session);
+
 // Tras la primera muestra correcta: protocolo (ATDPN) y VIN (09 02). El protocolo
 // detectado pasa a ser el preferido. Devuelve true solo la vez que identifica.
 bool elm327_session_identify(elm327_session_t *session, const obd_transport_t *transport);
