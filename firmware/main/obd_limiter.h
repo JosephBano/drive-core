@@ -18,7 +18,8 @@
 
 typedef struct {
     uint32_t (*now_ms)(void *context);            // reloj monótono
-    void (*sleep_ms)(void *context, uint32_t ms); // espera bloqueante
+    // Espera bloqueante; false si se canceló (p. ej. Ctrl+C) y no hay que seguir.
+    bool (*sleep_ms)(void *context, uint32_t ms);
     void *context;
 } obd_clock_t;
 

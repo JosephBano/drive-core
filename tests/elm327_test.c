@@ -372,7 +372,10 @@ static void check_bus_init_and_voltage(void)
     link_mock_t echoed = {"ATRV\r", "ATRV\r13.15V\r\r>", 0, 0};
     elm327_link_t echoed_link = ELM327_LINK(mock_exchange, &echoed);
     assert(elm327_read_voltage(&echoed_link, &volts) && fabs(volts - 13.15) < 1e-9);
-    const char *invalid[] = {"?\r>", "V\r>", "12.3\r>", "-1.0V\r>", "99.0V\r>", "1x.2V\r>"};
+    link_mock_t spaced = {"ATRV\r", " 13.2V\r\r>", 0, 0};
+    elm327_link_t spaced_link = ELM327_LINK(mock_exchange, &spaced);
+    assert(elm327_read_voltage(&spaced_link, &volts) && fabs(volts - 13.2) < 1e-9);
+    const char *invalid[] = {"?\r>", "V\r>", " \r>", "12.3\r>", "-1.0V\r>", "99.0V\r>", "1x.2V\r>"};
     for (size_t i = 0; i < sizeof invalid / sizeof invalid[0]; ++i) {
         link_mock_t bad = {"ATRV\r", invalid[i], 0, 0};
         elm327_link_t bad_link = ELM327_LINK(mock_exchange, &bad);

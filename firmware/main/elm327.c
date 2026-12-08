@@ -215,6 +215,7 @@ bool elm327_read_voltage(elm327_link_t *link, double *volts)
     }
     // Busca la línea "12.3V" (puede venir precedida por el eco del comando).
     for (const char *line = raw; *line != '\0';) {
+        line += strspn(line, " ");
         char *end = NULL;
         double value = strtod(line, &end);
         if (end != line && isdigit((unsigned char)*line) && (*end == 'V' || *end == 'v') &&

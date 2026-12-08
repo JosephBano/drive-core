@@ -19,11 +19,20 @@ static uint32_t fake_now(void *context)
     return ((fake_clock_t *)context)->now;
 }
 
-static void fake_sleep(void *context, uint32_t ms)
+static bool fake_sleep(void *context, uint32_t ms)
 {
     fake_clock_t *clock = context;
     clock->now += ms;
     clock->slept += ms;
+    return true;
+}
+
+// Espera cancelada (Ctrl+C): vuelve sin dormir.
+static bool cancelled_sleep(void *context, uint32_t ms)
+{
+    (void)context;
+    (void)ms;
+    return false;
 }
 
 enum { RESPONSE_MS = 40, MAX_CALLS = 256 };
@@ -132,9 +141,55 @@ static void check_all_paths(uint32_t min_interval_ms, unsigned max_per_second)
     assert(clock.slept > 0);
 }
 
+// Más de 24,8 días sin solicitudes (auto estacionado, ESP32 en reposo): la resta con
+// signo da la vuelta, pero la siguiente solicitud no debe esperar.
+static void check_long_idle(void)
+{
+    fake_clock_t clock = {1000, 0};
+    vehicle_t vehicle = {&clock, {0}, {0}, 0};
+    obd_limiter_t limiter;
+    const obd_transport_t inner = {vehicle_request, &vehicle};
+    const obd_clock_t fake = {fake_now, fake_sleep, &clock};
+    assert(obd_limiter_init(&limiter, inner, fake, 60, 4));
+    uint8_t response[8];
+    const uint8_t pid = 0x0C;
+    for (int i = 0; i < 4; ++i) {
+        assert(obd_limiter_request(&limiter, 0x01, &pid, 1, response, sizeof response) > 0);
+    }
+    const uint32_t idle[] = {0x80000000u, 0x80000000u + 500u, 0xFFFFFF00u};
+    for (size_t i = 0; i < sizeof idle / sizeof idle[0]; ++i) {
+        uint32_t later = clock.now + idle[i];
+        assert(obd_limiter_wait_ms(&limiter, later) <= 1000);
+    }
+    clock.now += 0x80000000u + 500u;
+    clock.slept = 0;
+    assert(obd_limiter_request(&limiter, 0x01, &pid, 1, response, sizeof response) > 0);
+    assert(clock.slept <= 1000);
+}
+
+// Si la espera se cancela, no se consulta al vehículo ni se gira en vacío.
+static void check_cancelled(void)
+{
+    fake_clock_t clock = {1000, 0};
+    vehicle_t vehicle = {&clock, {0}, {0}, 0};
+    obd_limiter_t limiter;
+    const obd_transport_t inner = {vehicle_request, &vehicle};
+    const obd_clock_t cancelling = {fake_now, cancelled_sleep, &clock};
+    assert(obd_limiter_init(&limiter, inner, cancelling, 60, 4));
+    uint8_t response[8];
+    const uint8_t pid = 0x0C;
+    assert(obd_limiter_request(&limiter, 0x01, &pid, 1, response, sizeof response) > 0);
+    assert(vehicle.calls == 1);
+    // La siguiente debe esperar 60 ms; la espera se cancela y vuelve sin consultar.
+    assert(obd_limiter_request(&limiter, 0x01, &pid, 1, response, sizeof response) == 0);
+    assert(vehicle.calls == 1);
+}
+
 int main(void)
 {
     check_wait();
+    check_long_idle();
+    check_cancelled();
     check_all_paths(OBD_LIMITER_DEFAULT_MIN_INTERVAL_MS, OBD_LIMITER_DEFAULT_MAX_PER_SECOND);
     check_all_paths(55, 0);  // solo P3min de KWP2000
     check_all_paths(0, 3);   // solo el máximo por segundo

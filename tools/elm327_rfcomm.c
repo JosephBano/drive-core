@@ -233,6 +233,7 @@ static bool rfcomm_exchange(void *context, const char *command, char *response, 
             if (errno == EINTR) {
                 continue;
             }
+            rfcomm_close(ctx); // el siguiente intercambio reconecta
             return false;
         }
         if (ready == 0) {
@@ -253,6 +254,8 @@ static bool rfcomm_exchange(void *context, const char *command, char *response, 
             if (errno == EINTR) {
                 continue;
             }
+            // Adaptador apagado o fuera de alcance (ECONNRESET, EIO...): reconectar.
+            rfcomm_close(ctx);
             return false;
         }
         if (n == 0) {
@@ -349,10 +352,11 @@ static uint32_t clock_now(void *context)
     return (uint32_t)monotonic_ms();
 }
 
-static void clock_sleep(void *context, uint32_t ms)
+static bool clock_sleep(void *context, uint32_t ms)
 {
     (void)context;
     sleep_ms(ms);
+    return !g_stop; // Ctrl+C: el limitador no consulta al vehículo
 }
 
 static const char *status_name(elm327_status_t status)
@@ -508,6 +512,7 @@ int main(int argc, char **argv)
             power_monitor_update(&power, NULL, now);
         } else if (action == POWER_ACTION_PROBE_VOLTAGE) {
             // Reposo: solo ATRV, que mide el adaptador sin tráfico en el bus.
+            input.voltage_tried = true;
             input.has_voltage = elm327_read_voltage(&link, &input.voltage_v);
             power_monitor_update(&power, &input, now);
             if (verbose || power.state != POWER_SLEEP) {
@@ -532,8 +537,9 @@ int main(int argc, char **argv)
                     connected_at = monotonic_ms();
                     char raw[64];
                     if (rfcomm_exchange(&ctx, "ATI\r", raw, sizeof raw, ELM327_TIMEOUT_AT_MS)) {
-                        raw[strcspn(raw, "\r>")] = '\0';
-                        fprintf(stderr, "Adaptador: %s\n", raw);
+                        char *name = raw + strspn(raw, "\r\n ");
+                        name[strcspn(name, "\r>")] = '\0';
+                        fprintf(stderr, "Adaptador: %s\n", name);
                     }
                 }
 
@@ -554,6 +560,7 @@ int main(int argc, char **argv)
                 input.obd_ok = ok;
                 input.rpm = ok ? sample.rpm : 0.0;
                 // ATRV en cada muestra, también si el OBD calla: es el indicio de apagado.
+                input.voltage_tried = true;
                 input.has_voltage = elm327_read_voltage(&link, &input.voltage_v);
                 power_monitor_update(&power, &input, (uint32_t)monotonic_ms());
 

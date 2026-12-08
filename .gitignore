@@ -4,6 +4,9 @@ firmware/build/
 firmware/sdkconfig
 firmware/sdkconfig.old
 
+# Capturas locales en la raíz (pueden contener datos del vehículo)
+/*.jsonl
+
 # Dependencias y temporales
 node_modules/
 __pycache__/

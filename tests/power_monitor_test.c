@@ -14,12 +14,14 @@ static power_input_t running(double rpm, double volts)
 
 static power_input_t silent(double volts)
 {
-    return (power_input_t){.obd_tried = true, .has_voltage = volts > 0.0, .voltage_v = volts};
+    return (power_input_t){.obd_tried = true, .voltage_tried = true, .has_voltage = volts > 0.0,
+                           .voltage_v = volts};
 }
 
 // Muestra sin respuesta OBD con el voltaje dado (0 = el adaptador no informa voltaje).
 #define SILENT(volts)                                                                         \
-    (&(power_input_t){.obd_tried = true, .has_voltage = (volts) > 0.0, .voltage_v = (volts)})
+    (&(power_input_t){.obd_tried = true, .voltage_tried = true, .has_voltage = (volts) > 0.0, \
+                      .voltage_v = (volts)})
 
 static void check_config(void)
 {
@@ -151,7 +153,7 @@ static void check_wake_on_voltage_rise(void)
     // Una lectura fallida no borra la ventana ni despierta.
     t += config.voltage_probe_ms;
     assert(power_monitor_next(&m, t) == POWER_ACTION_PROBE_VOLTAGE);
-    assert(power_monitor_update(&m, &(power_input_t){.has_voltage = false}, t) == POWER_SLEEP);
+    assert(power_monitor_update(&m, &(power_input_t){.voltage_tried = true}, t) == POWER_SLEEP);
 
     // Subida lenta hasta el umbral absoluto: despierta por los 13,2 V.
     power_monitor_init(&m, &config);
@@ -229,20 +231,20 @@ static void check_without_voltage(void)
     uint32_t slept = t;
     t += config.voltage_probe_ms;
     assert(power_monitor_next(&m, t) == POWER_ACTION_PROBE_VOLTAGE);
-    power_monitor_update(&m, &(power_input_t){.has_voltage = false}, t);
+    power_monitor_update(&m, &(power_input_t){.voltage_tried = true}, t);
     assert(power_monitor_next(&m, t) == POWER_ACTION_WAIT);
     assert(power_monitor_next(&m, slept + config.obd_probe_ms - 1) != POWER_ACTION_PROBE_OBD);
     t = slept + config.obd_probe_ms;
     power_action_t action;
     while ((action = power_monitor_next(&m, t)) == POWER_ACTION_PROBE_VOLTAGE) {
-        power_monitor_update(&m, &(power_input_t){.has_voltage = false}, t);
+        power_monitor_update(&m, &(power_input_t){.voltage_tried = true}, t);
     }
     assert(action == POWER_ACTION_PROBE_OBD);
     assert(power_monitor_update(&m, SILENT(0.0), t) == POWER_SLEEP);
     assert(power_monitor_next(&m, t) != POWER_ACTION_PROBE_OBD);
     t += config.obd_probe_ms;
     while ((action = power_monitor_next(&m, t)) == POWER_ACTION_PROBE_VOLTAGE) {
-        power_monitor_update(&m, &(power_input_t){.has_voltage = false}, t);
+        power_monitor_update(&m, &(power_input_t){.voltage_tried = true}, t);
     }
     assert(action == POWER_ACTION_PROBE_OBD);
     // Responde con el motor en marcha: despierta.
@@ -263,7 +265,7 @@ static void check_without_voltage(void)
         action = power_monitor_next(&m, t);
         assert(action != POWER_ACTION_PROBE_OBD && action != POWER_ACTION_SAMPLE);
         if (action == POWER_ACTION_PROBE_VOLTAGE) {
-            power_monitor_update(&m, &(power_input_t){.has_voltage = false}, t);
+            power_monitor_update(&m, &(power_input_t){.voltage_tried = true}, t);
         }
     }
 }
@@ -314,6 +316,56 @@ static void check_clock_wrap(void)
     assert(power_monitor_next(&m, t + config.voltage_probe_ms) == POWER_ACTION_PROBE_VOLTAGE);
 }
 
+// Bordes señalados en revisión (2026-12-08).
+static void check_review_edges(void)
+{
+    power_monitor_t m;
+    uint32_t t;
+
+    // 1. El voltaje de antes de un reposo no sirve de referencia para el siguiente: si en el
+    // ciclo despierto no se leyó voltaje, el primer sondeo no puede compararse con él.
+    power_monitor_init(&m, &config);
+    t = sleep_at(&m, 11.3);
+    assert(power_monitor_update(&m, &(power_input_t){.has_speed = true, .speed_kmh = 30.0}, t) ==
+           POWER_ACTIVE);
+    for (unsigned i = 0; i < config.silent_samples; ++i) {
+        power_monitor_update(&m, SILENT(0.0), t += 1000);
+    }
+    power_monitor_update(&m, NULL, t += config.confirm_ms);
+    assert(m.state == POWER_SLEEP);
+    assert(probe(&m, &t, 11.8) == POWER_SLEEP);
+
+    // 2. Las lecturas GNSS (1 Hz, también entre el aviso de sondeo y su resultado) no hacen
+    // creer que el adaptador no da voltaje: eso activaría sondeos OBD en reposo.
+    power_monitor_init(&m, &config);
+    t = sleep_at(&m, 12.0);
+    const uint32_t slept = t;
+    for (t = slept + 1000; t <= slept + 2 * config.obd_probe_ms; t += 1000) {
+        power_action_t action = power_monitor_next(&m, t);
+        assert(action != POWER_ACTION_PROBE_OBD);
+        power_monitor_update(&m, &(power_input_t){.has_speed = true, .speed_kmh = 1.0}, t);
+        if (action == POWER_ACTION_PROBE_VOLTAGE) {
+            power_monitor_update(&m, &(power_input_t){.voltage_tried = true, .has_voltage = true,
+                                                      .voltage_v = 12.0}, t);
+        }
+    }
+    assert(m.state == POWER_SLEEP);
+
+    // 3. Silencios con el vehículo en movimiento no cuentan: al detenerse, un silencio
+    // abre la sospecha pero no basta para dormir.
+    power_monitor_init(&m, &config);
+    t = 0;
+    for (unsigned i = 0; i < 2 * config.silent_samples; ++i) {
+        power_monitor_update(&m, &(power_input_t){.obd_tried = true, .voltage_tried = true,
+                                                  .has_voltage = true, .voltage_v = 12.0,
+                                                  .has_speed = true, .speed_kmh = 40.0},
+                             t += 1000);
+        assert(m.state == POWER_ACTIVE);
+    }
+    assert(power_monitor_update(&m, SILENT(12.0), t += 1000) == POWER_SUSPECT_OFF);
+    assert(power_monitor_update(&m, NULL, t += config.confirm_ms) == POWER_SUSPECT_OFF);
+}
+
 int main(void)
 {
     check_config();
@@ -325,6 +377,7 @@ int main(void)
     check_without_voltage();
     check_gnss_wake();
     check_clock_wrap();
+    check_review_edges();
     assert(power_state_name(POWER_SLEEP)[0] != '\0');
     return 0;
 }

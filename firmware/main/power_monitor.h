@@ -62,6 +62,7 @@ typedef struct {
     bool obd_tried; // hubo una solicitud OBD (implícito si obd_ok)
     bool obd_ok;    // el vehículo respondió (rpm válido)
     double rpm;
+    bool voltage_tried; // hubo una lectura de voltaje (ATRV), con o sin respuesta
     bool has_voltage;
     double voltage_v;
     bool has_speed;
@@ -77,11 +78,10 @@ typedef struct {
     unsigned silent_count;
     uint32_t suspect_since_ms;
     bool off_confirmed;         // el indicio basta para dormir (M silencios o RPM = 0)
-    bool voltage_seen;          // la última lectura de voltaje tuvo respuesta
-    power_action_t pending;     // sondeo entregado por power_monitor_next en reposo
+    bool voltage_seen;          // la última lectura de voltaje intentada tuvo respuesta
     uint32_t next_voltage_probe_ms;
     uint32_t next_obd_probe_ms;
-    double last_voltage_v;      // última lectura de voltaje válida
+    double last_voltage_v;      // última lectura válida desde que despertó
     bool has_last_voltage;
     double window_v[POWER_RISE_WINDOW]; // reposo: lecturas recientes, la más nueva al final
     unsigned window_count;

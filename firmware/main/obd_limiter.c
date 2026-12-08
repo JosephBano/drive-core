@@ -17,11 +17,16 @@ bool obd_limiter_init(obd_limiter_t *limiter, obd_transport_t inner, obd_clock_t
     return true;
 }
 
-// Tiempo restante hasta deadline (0 si ya pasó); tolera la vuelta del contador.
-static uint32_t remaining(uint32_t deadline, uint32_t now)
+// Tiempo restante hasta deadline (0 si ya pasó); tolera la vuelta del contador. Nunca
+// supera span: si pasaron más de ~24,8 días sin solicitudes, la resta con signo da la
+// vuelta y sin el tope la siguiente esperaría días.
+static uint32_t remaining(uint32_t deadline, uint32_t now, uint32_t span)
 {
     int32_t diff = (int32_t)(deadline - now);
-    return diff > 0 ? (uint32_t)diff : 0;
+    if (diff <= 0) {
+        return 0;
+    }
+    return (uint32_t)diff <= span ? (uint32_t)diff : 0;
 }
 
 uint32_t obd_limiter_wait_ms(const obd_limiter_t *limiter, uint32_t now_ms)
@@ -31,12 +36,13 @@ uint32_t obd_limiter_wait_ms(const obd_limiter_t *limiter, uint32_t now_ms)
     }
     uint32_t wait = 0;
     if (limiter->has_last) {
-        wait = remaining(limiter->last_end_ms + limiter->min_interval_ms, now_ms);
+        wait = remaining(limiter->last_end_ms + limiter->min_interval_ms, now_ms,
+                         limiter->min_interval_ms);
     }
     if (limiter->max_per_second > 0 && limiter->start_count == limiter->max_per_second) {
         // La más antigua de la ventana está en next_start (anillo lleno).
         uint32_t oldest = limiter->starts[limiter->next_start];
-        uint32_t window = remaining(oldest + 1000u, now_ms);
+        uint32_t window = remaining(oldest + 1000u, now_ms, 1000u);
         if (window > wait) {
             wait = window;
         }
@@ -55,7 +61,9 @@ size_t obd_limiter_request(void *context, uint8_t service, const uint8_t *data, 
     uint32_t now = limiter->clock.now_ms(limiter->clock.context);
     for (uint32_t wait = obd_limiter_wait_ms(limiter, now); wait > 0;
          wait = obd_limiter_wait_ms(limiter, now)) {
-        limiter->clock.sleep_ms(limiter->clock.context, wait);
+        if (!limiter->clock.sleep_ms(limiter->clock.context, wait)) {
+            return 0; // cancelado: no se consulta al vehículo
+        }
         now = limiter->clock.now_ms(limiter->clock.context);
     }
 

@@ -79,6 +79,7 @@ void loop()
     if (action != POWER_ACTION_SAMPLE) {
         power_input_t probe = {};
         if (action == POWER_ACTION_PROBE_VOLTAGE) {
+            probe.voltage_tried = true;
             probe.has_voltage = true;
             probe.voltage_v = engine_on ? 13.9 : SIM_REST_VOLTAGE;
         } else if (action == POWER_ACTION_PROBE_OBD) {
@@ -92,6 +93,9 @@ void loop()
         status.engine_off_suspected = power.state == POWER_SUSPECT_OFF;
         status.obd_reading = false;
         status.gnss_has_fix = false;
+        // Sin lecturas no hay alerta vigente: la OLED no debe seguir mostrándola.
+        status.alert = alert_t{};
+        hal_audio::stop();
         hal_oled::render(FIRMWARE_VERSION, status);
         return;
     }
@@ -99,6 +103,7 @@ void loop()
         // Llave quitada: la solicitud no tiene respuesta.
         power_input_t silent = {};
         silent.obd_tried = true;
+        silent.voltage_tried = true;
         silent.has_voltage = true;
         silent.voltage_v = SIM_REST_VOLTAGE;
         power_monitor_update(&power, &silent, (uint32_t)now);
@@ -106,6 +111,9 @@ void loop()
         status.engine_off_suspected = power.state == POWER_SUSPECT_OFF;
         status.obd_reading = false;
         status.gnss_has_fix = false;
+        // Sin lecturas no hay alerta vigente: la OLED no debe seguir mostrándola.
+        status.alert = alert_t{};
+        hal_audio::stop();
         hal_oled::render(FIRMWARE_VERSION, status);
         return;
     }
@@ -134,6 +142,7 @@ void loop()
     reading.obd_tried = true;
     reading.obd_ok = status.obd_reading;
     reading.rpm = sample.rpm;
+    reading.voltage_tried = true;
     reading.has_voltage = status.obd_reading && sample.has_battery_v;
     reading.voltage_v = sample.battery_v;
     power_monitor_update(&power, &reading, (uint32_t)now);

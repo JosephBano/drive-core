@@ -17,7 +17,6 @@ bool power_monitor_init(power_monitor_t *monitor, const power_config_t *config)
     memset(monitor, 0, sizeof *monitor);
     monitor->config = *config;
     monitor->state = POWER_ACTIVE;
-    monitor->pending = POWER_ACTION_WAIT;
     return true;
 }
 
@@ -25,13 +24,13 @@ static void enter_active(power_monitor_t *monitor)
 {
     monitor->state = POWER_ACTIVE;
     monitor->silent_count = 0;
-    monitor->pending = POWER_ACTION_WAIT;
+    // El voltaje de antes del reposo no sirve de referencia para el próximo.
+    monitor->has_last_voltage = false;
 }
 
 static void enter_sleep(power_monitor_t *monitor, uint32_t now_ms)
 {
     monitor->state = POWER_SLEEP;
-    monitor->pending = POWER_ACTION_WAIT;
     monitor->next_voltage_probe_ms = now_ms + monitor->config.voltage_probe_ms;
     monitor->next_obd_probe_ms = now_ms + monitor->config.obd_probe_ms;
     // La ventana empieza con el último voltaje antes del reposo.
@@ -74,13 +73,11 @@ power_action_t power_monitor_next(power_monitor_t *monitor, uint32_t now_ms)
     const power_config_t *c = &monitor->config;
     if (reached(now_ms, monitor->next_voltage_probe_ms)) {
         monitor->next_voltage_probe_ms = now_ms + c->voltage_probe_ms;
-        monitor->pending = POWER_ACTION_PROBE_VOLTAGE;
         return POWER_ACTION_PROBE_VOLTAGE;
     }
     if (!monitor->voltage_seen && c->obd_probe_ms > 0 &&
         reached(now_ms, monitor->next_obd_probe_ms)) {
         monitor->next_obd_probe_ms = now_ms + c->obd_probe_ms;
-        monitor->pending = POWER_ACTION_PROBE_OBD;
         return POWER_ACTION_PROBE_OBD;
     }
     return POWER_ACTION_WAIT;
@@ -89,10 +86,10 @@ power_action_t power_monitor_next(power_monitor_t *monitor, uint32_t now_ms)
 static power_state_t update_sleep(power_monitor_t *monitor, const power_input_t *in)
 {
     const power_config_t *c = &monitor->config;
-    if (monitor->pending == POWER_ACTION_PROBE_VOLTAGE) {
+    // Solo una lectura de voltaje informa si el adaptador lo da (no una lectura GNSS).
+    if (in->voltage_tried || in->has_voltage) {
         monitor->voltage_seen = in->has_voltage;
     }
-    monitor->pending = POWER_ACTION_WAIT;
 
     bool charging = in->has_voltage &&
                     (in->voltage_v >= c->wake_voltage_v || voltage_jump(monitor, in->voltage_v));
@@ -123,9 +120,14 @@ power_state_t power_monitor_update(power_monitor_t *monitor, const power_input_t
         }
         bool tried = input->obd_tried || input->obd_ok;
         bool moving = input->has_speed && input->speed_kmh >= c->wake_speed_kmh;
-        if (tried) {
-            monitor->silent_count = input->obd_ok ? 0 : monitor->silent_count + 1;
+        if (input->voltage_tried || input->has_voltage) {
             monitor->voltage_seen = input->has_voltage;
+        }
+        if (moving) {
+            // Silencios con el vehículo en marcha no indican motor apagado.
+            monitor->silent_count = 0;
+        } else if (tried) {
+            monitor->silent_count = input->obd_ok ? 0 : monitor->silent_count + 1;
         }
         bool rpm_zero = input->obd_ok && input->rpm <= 0.0;
         // Sin voltaje informado decide solo el OBD.
