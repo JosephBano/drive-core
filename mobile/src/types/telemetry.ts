@@ -29,6 +29,21 @@ export interface TelemetrySampleV2 {
 
 export type TelemetrySample = TelemetrySampleV1 | TelemetrySampleV2;
 
+/** Protocolo OBD detectado (contracts/sync-status-v1.schema.json). */
+export type ObdProtocolId =
+  | "sae-j1850-pwm"
+  | "sae-j1850-vpw"
+  | "iso9141-2"
+  | "iso14230-4-kwp-5baud"
+  | "iso14230-4-kwp-fast"
+  | "iso15765-4-can-11-500"
+  | "iso15765-4-can-29-500"
+  | "iso15765-4-can-11-250"
+  | "iso15765-4-can-29-250"
+  | "sae-j1939"
+  | "user1-can"
+  | "user2-can";
+
 export interface DeviceStatusV1 {
   protocol_version: 1;
   device_id: string;
@@ -39,6 +54,10 @@ export interface DeviceStatusV1 {
   audio_muted: boolean;
   pending_trips: number;
   active_dtcs: string[];
+  /** VIN (ISO 3779); ausente si el vehículo no lo informa. Dato personal: no sale del teléfono. */
+  vin?: string;
+  /** Ausente hasta que el adaptador detecta el protocolo. */
+  protocol?: ObdProtocolId;
 }
 
 export interface TripSummary {

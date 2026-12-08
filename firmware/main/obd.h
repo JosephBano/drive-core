@@ -48,6 +48,21 @@ size_t obd_simulate(unsigned step, const uint8_t request[2], uint8_t response[4]
 size_t obd_simulated_request(void *context, uint8_t service, const uint8_t *data,
                              size_t data_len, uint8_t *response, size_t capacity);
 
+// Información del vehículo (servicio 09): VIN de 17 caracteres (ISO 3779).
+#define OBD_SERVICE_VEHICLE_INFO 0x09
+#define OBD_VIN_LENGTH 17
+
+// Extrae el VIN de una respuesta 49 02 tal como la entrega el ELM327 con ATH0:
+// CAN (49 02 01 + 17 bytes, ya ensamblado) o línea K (5 mensajes 49 02 <1..5> de
+// 4 bytes, con 00 de relleno al inicio). Exige 17 caracteres de A-Z/0-9 sin I, O ni Q.
+// vin recibe el VIN terminado en '\0', o "" si la respuesta no es válida.
+bool obd_parse_vin(const uint8_t *response, size_t length, char vin[OBD_VIN_LENGTH + 1]);
+
+// Pide 09 02. OBD_OK con un VIN válido; OBD_ERR_NO_RESPONSE u OBD_ERR_NEGATIVE si el
+// vehículo no lo informa (muchos KWP2000 antiguos): el VIN queda ausente, no es un fallo;
+// OBD_ERR_MALFORMED si la respuesta no contiene un VIN válido.
+obd_status_t obd_read_vin(const obd_transport_t *transport, char vin[OBD_VIN_LENGTH + 1]);
+
 // Servicios de DTC (todos de lectura; ver docs/seguridad.md).
 #define OBD_SERVICE_STORED_DTCS 0x03
 #define OBD_SERVICE_PENDING_DTCS 0x07

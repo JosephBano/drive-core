@@ -25,7 +25,7 @@ Hay dos tipos de registro en el mismo JSONL del viaje. El primero de cada viaje 
   "firmware": "0.4.0+ca1f948",
   "vehicle": {
     "vin": "KL1TD5DE0EB000000",
-    "protocol": "ISO 14230-4 KWP (fast init)",
+    "protocol": "iso14230-4-kwp-fast",
     "profile": { "id": "chevrolet/aveo-family-2014", "version": 1 }
   },
   "catalog_version": 3,
@@ -33,7 +33,8 @@ Hay dos tipos de registro en el mismo JSONL del viaje. El primero de cada viaje 
 }
 ```
 
-- `vin` es opcional: el Racer o un vehículo sin servicio 09 no lo tienen.
+- `vin` es opcional: el Racer o un vehículo sin servicio 09 no lo tienen. Es dato personal: no sale del teléfono hacia servicios externos.
+- `protocol` usa los mismos identificadores que `sync-status-v1` (`elm327_protocol_id()` en el firmware).
 - `profile` es opcional: sin perfil solo se usan parámetros estándar.
 
 ### Registro de muestra (`telemetry-v3`)

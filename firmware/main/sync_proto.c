@@ -17,9 +17,41 @@ static bool append_fmt(char *buf, size_t size, size_t *pos, const char *text)
     return true;
 }
 
+static bool valid_vin(const char *vin)
+{
+    if (strlen(vin) != 17) {
+        return false;
+    }
+    for (const char *c = vin; *c != '\0'; ++c) {
+        bool digit = *c >= '0' && *c <= '9';
+        bool letter = *c >= 'A' && *c <= 'Z' && *c != 'I' && *c != 'O' && *c != 'Q';
+        if (!digit && !letter) {
+            return false;
+        }
+    }
+    return true;
+}
+
+// Identificadores de protocolo: minúsculas, dígitos y guiones.
+static bool valid_protocol_id(const char *id)
+{
+    size_t len = strlen(id);
+    if (len == 0 || len > 32) {
+        return false;
+    }
+    for (const char *c = id; *c != '\0'; ++c) {
+        if (!((*c >= 'a' && *c <= 'z') || (*c >= '0' && *c <= '9') || *c == '-')) {
+            return false;
+        }
+    }
+    return true;
+}
+
 int sync_format_status_json(const sync_device_status_t *status, char *buffer, size_t size)
 {
-    if (!status || !status->device_id || !status->firmware_version || !buffer || size == 0) {
+    if (!status || !status->device_id || !status->firmware_version || !buffer || size == 0 ||
+        (status->vin && !valid_vin(status->vin)) ||
+        (status->protocol && !valid_protocol_id(status->protocol))) {
         return -1;
     }
 
@@ -50,7 +82,21 @@ int sync_format_status_json(const sync_device_status_t *status, char *buffer, si
         }
     }
 
-    if (!append_fmt(buffer, size, &pos, "]}")) {
+    if (!append_fmt(buffer, size, &pos, "]")) {
+        return -1;
+    }
+    const char *optional[][2] = {{"vin", status->vin}, {"protocol", status->protocol}};
+    for (size_t i = 0; i < sizeof optional / sizeof optional[0]; ++i) {
+        if (!optional[i][1]) {
+            continue;
+        }
+        char item[64];
+        int n = snprintf(item, sizeof item, ",\"%s\":\"%s\"", optional[i][0], optional[i][1]);
+        if (n < 0 || (size_t)n >= sizeof item || !append_fmt(buffer, size, &pos, item)) {
+            return -1;
+        }
+    }
+    if (!append_fmt(buffer, size, &pos, "}")) {
         return -1;
     }
     return (int)pos;

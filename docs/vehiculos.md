@@ -23,6 +23,9 @@ Observado con DriveCore el 2026-12-07 (ELM327 v2.3 por Bluetooth, motor en ralen
 - `01 00` → `41 00 BE 3E B8 11`; `09 00` → `49 00 01 FC 00 00 00` (infotypes 01–06).
 - `03` y `07` responden `43`/`47` con relleno `00`: sin DTC almacenados ni pendientes. `0A` responde `7F 0A 11`: no implementa DTC permanentes.
 - Un PID no soportado (`01 A6`, odómetro) devuelve la respuesta negativa `7F 01 12`.
+- `ATDPN` → `A5`: ISO 14230-4 KWP *fast init*, detectado con `ATSP0` (la primera solicitud tardó 5,1 s).
+- `09 02` devuelve el VIN en formato de línea K: cinco mensajes `49 02 01`…`05` de 4 bytes, con `00 00 00` de relleno al inicio. (El VIN no se publica en este repositorio: es dato personal.)
+- Al despertar, el adaptador respondió una vez `?` a `ATZ`; el siguiente intento inicializó bien.
 - Con `ATSP0`, la primera solicitud tarda más de 5 s (búsqueda de protocolo y *init* de KWP); ver M0.5.
 - `ATRV` con el motor en ralentí bajó de 13,1 V a 11,9–12,0 V al encender el desempañador trasero, las luces bajas y la luz de lectura: en ralentí el alternador no cubre esas cargas. El voltaje por sí solo no indica motor apagado (M0.6): hay que combinarlo con la falta de respuesta OBD o RPM = 0.
 

@@ -67,8 +67,8 @@ $(BIN)/gnss_test: tests/gnss_test.c $(CORE)/gnss.c $(CORE)/gnss.h | $(BIN)
 $(BIN)/elm327_test: tests/elm327_test.c $(CORE)/elm327.c $(CORE)/elm327.h $(CORE)/obd.c $(CORE)/obd.h $(POLICY) | $(BIN)
 	$(CC) $(CFLAGS) $(QUIET_POLICY) -I$(CORE) $(filter %.c,$^) -lm -o $@
 
-$(BIN)/telemetry_test: tests/telemetry_test.c $(addprefix $(CORE)/,telemetry.c telemetry.h elm327.c elm327.h obd.c obd.h gnss.h) $(POLICY) | $(BIN)
-	$(CC) $(CFLAGS) -I$(CORE) $(filter %.c,$^) -o $@
+$(BIN)/telemetry_test: tests/telemetry_test.c $(addprefix $(CORE)/,telemetry.c telemetry.h elm327.c elm327.h obd.c obd.h gnss.c gnss.h dtc_monitor.c dtc_monitor.h) $(POLICY) | $(BIN)
+	$(CC) $(CFLAGS) -I$(CORE) $(filter %.c,$^) -lm -o $@
 
 $(BIN)/sync_proto_test: tests/sync_proto_test.c $(CORE)/sync_proto.c $(CORE)/sync_proto.h | $(BIN)
 	$(CC) $(CFLAGS) -I$(CORE) $(filter %.c,$^) -o $@
@@ -76,11 +76,11 @@ $(BIN)/sync_proto_test: tests/sync_proto_test.c $(CORE)/sync_proto.c $(CORE)/syn
 $(BIN)/simulate: tests/simulate.c $(addprefix $(CORE)/,obd.c obd.h telemetry.c telemetry.h gnss.c gnss.h dtc_monitor.c dtc_monitor.h) $(POLICY) | $(BIN)
 	$(CC) $(CFLAGS) -I$(CORE) $(filter %.c,$^) -lm -o $@
 
-$(BIN)/simulate_status: tests/simulate_status.c $(CORE)/sync_proto.c $(CORE)/sync_proto.h | $(BIN)
+$(BIN)/simulate_status: tests/simulate_status.c $(addprefix $(CORE)/,sync_proto.c sync_proto.h elm327.c elm327.h obd.h) $(POLICY) | $(BIN)
 	$(CC) $(CFLAGS) -I$(CORE) $(filter %.c,$^) -o $@
 
-$(BIN)/elm327_rfcomm: tools/elm327_rfcomm.c $(addprefix $(CORE)/,elm327.c elm327.h obd.c obd.h telemetry.c telemetry.h gnss.h dtc_monitor.c dtc_monitor.h) $(POLICY) | $(BIN)
-	$(CC) $(CFLAGS) -I$(CORE) $(filter %.c,$^) -o $@
+$(BIN)/elm327_rfcomm: tools/elm327_rfcomm.c $(addprefix $(CORE)/,elm327.c elm327.h obd.c obd.h telemetry.c telemetry.h gnss.c gnss.h dtc_monitor.c dtc_monitor.h) $(POLICY) | $(BIN)
+	$(CC) $(CFLAGS) -I$(CORE) $(filter %.c,$^) -lm -o $@
 
 MAC ?=
 SAMPLES ?= 10

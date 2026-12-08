@@ -18,6 +18,8 @@ struct Status {
     bool audio_muted;
     MobileState mobile_state;
     alert_t alert;
+    // Protocolo OBD (elm327_protocol_label, hasta 5 caracteres); nullptr = sin detectar.
+    const char *protocol_label;
 };
 
 void begin(const char *firmware_version);

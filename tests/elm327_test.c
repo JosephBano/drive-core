@@ -134,9 +134,111 @@ static void check_multiframe(void)
     assert(len == 0x74 && big[6] == 0x01 && big[13] == 0x02 && big[111] == 0x10);
 }
 
+// VIN de ejemplo del manual del ELM327 (no corresponde a un vehículo real).
+static const char EXAMPLE_VIN[] = "1D4GP00R55B123456";
+
+static void read_vin_from(const char *expected_command, const char *reply, obd_status_t expected,
+                          const char *expected_vin)
+{
+    link_mock_t mock = {expected_command, reply, 0};
+    elm327_link_t link = {mock_exchange, &mock};
+    const obd_transport_t transport = {elm327_request, &link};
+    char vin[OBD_VIN_LENGTH + 1] = "basura";
+    assert(obd_read_vin(&transport, vin) == expected);
+    assert(strcmp(vin, expected_vin) == 0);
+    assert(mock.calls == 1);
+}
+
+static void check_vin(void)
+{
+    // CAN: multimarco con cabecera de 20 bytes (49 02 01 + 17 caracteres).
+    read_vin_from("0902\r",
+                  "014\r0: 49 02 01 31 44 34\r1: 47 50 30 30 52 35 35\r"
+                  "2: 42 31 32 33 34 35 36\r\r>",
+                  OBD_OK, EXAMPLE_VIN);
+
+    // Línea K / KWP2000: 5 mensajes 49 02 <n> con 4 bytes; el primero rellena con 00.
+    read_vin_from("0902\r",
+                  "49 02 01 00 00 00 31\r49 02 02 44 34 47 50\r49 02 03 30 30 52 35\r"
+                  "49 02 04 35 42 31 32\r49 02 05 33 34 35 36\r\r>",
+                  OBD_OK, EXAMPLE_VIN);
+
+    // Sin VIN: no es un error, el campo queda ausente.
+    read_vin_from("0902\r", "NO DATA\r\r>", OBD_ERR_NO_RESPONSE, "");
+    read_vin_from("0902\r", "7F 09 12\r\r>", OBD_ERR_NEGATIVE, "");
+
+    // VIN inválido: 16 caracteres, letras prohibidas (I, O, Q) o mensajes desordenados.
+    read_vin_from("0902\r", "49 02 01 31 44 34 47 50 30 30 52 35 35 42 31 32 33 34 35\r>",
+                  OBD_ERR_MALFORMED, "");
+    read_vin_from("0902\r",
+                  "014\r0: 49 02 01 31 44 34\r1: 47 50 30 4F 52 35 35\r"
+                  "2: 42 31 32 33 34 35 36\r\r>",
+                  OBD_ERR_MALFORMED, "");
+    read_vin_from("0902\r",
+                  "49 02 01 00 00 00 31\r49 02 03 44 34 47 50\r49 02 02 30 30 52 35\r"
+                  "49 02 04 35 42 31 32\r49 02 05 33 34 35 36\r\r>",
+                  OBD_ERR_MALFORMED, "");
+
+    // Análisis directo de la respuesta.
+    char vin[OBD_VIN_LENGTH + 1];
+    const uint8_t can[] = {0x49, 0x02, 0x01, '1', 'D', '4', 'G', 'P', '0', '0', 'R',
+                           '5',  '5',  'B',  '1', '2', '3', '4', '5', '6'};
+    assert(obd_parse_vin(can, sizeof can, vin) && strcmp(vin, EXAMPLE_VIN) == 0);
+    assert(!obd_parse_vin(can, sizeof can - 1, vin) && vin[0] == '\0');
+    const uint8_t wrong_pid[] = {0x49, 0x04, 0x01, '1', 'D', '4', 'G', 'P', '0', '0', 'R',
+                                 '5',  '5',  'B',  '1', '2', '3', '4', '5', '6'};
+    assert(!obd_parse_vin(wrong_pid, sizeof wrong_pid, vin));
+    char lower[] = "1d4gp00r55b123456";
+    const uint8_t *lower_bytes = (const uint8_t *)lower;
+    uint8_t lowercase[20] = {0x49, 0x02, 0x01};
+    memcpy(lowercase + 3, lower_bytes, 17);
+    assert(!obd_parse_vin(lowercase, sizeof lowercase, vin));
+    assert(!obd_parse_vin(NULL, 20, vin));
+}
+
+static void check_protocol(void)
+{
+    // ATDPN: "A" indica que se detectó en modo automático.
+    assert(elm327_parse_protocol("A5\r\r>") == ELM327_PROTOCOL_ISO14230_4_KWP_FAST);
+    assert(elm327_parse_protocol("6\r>") == ELM327_PROTOCOL_ISO15765_4_CAN_11_500);
+    assert(elm327_parse_protocol("ATDPN\rA3\r>") == ELM327_PROTOCOL_ISO9141_2);
+    assert(elm327_parse_protocol("AC\r>") == ELM327_PROTOCOL_USER2_CAN);
+    assert(elm327_parse_protocol("A0\r>") == ELM327_PROTOCOL_UNKNOWN);
+    assert(elm327_parse_protocol("?\r>") == ELM327_PROTOCOL_UNKNOWN);
+    assert(elm327_parse_protocol("AD\r>") == ELM327_PROTOCOL_UNKNOWN);
+    assert(elm327_parse_protocol(NULL) == ELM327_PROTOCOL_UNKNOWN);
+
+    assert(strcmp(elm327_protocol_id(ELM327_PROTOCOL_ISO14230_4_KWP_FAST),
+                  "iso14230-4-kwp-fast") == 0);
+    assert(strcmp(elm327_protocol_id(ELM327_PROTOCOL_ISO15765_4_CAN_29_250),
+                  "iso15765-4-can-29-250") == 0);
+    assert(elm327_protocol_id(ELM327_PROTOCOL_UNKNOWN) == NULL);
+    assert(strcmp(elm327_protocol_label(ELM327_PROTOCOL_ISO14230_4_KWP_FAST), "KWPF") == 0);
+    assert(strcmp(elm327_protocol_label(ELM327_PROTOCOL_UNKNOWN), "?") == 0);
+    // Todas las etiquetas caben en la línea OBD de la OLED (5 caracteres).
+    for (int p = ELM327_PROTOCOL_UNKNOWN; p <= ELM327_PROTOCOL_USER2_CAN; ++p) {
+        assert(strlen(elm327_protocol_label((elm327_protocol_t)p)) <= 5);
+        assert(p == ELM327_PROTOCOL_UNKNOWN || elm327_protocol_id((elm327_protocol_t)p) != NULL);
+    }
+
+    // Consulta al adaptador.
+    link_mock_t mock = {"ATDPN\r", "A5\r\r>", 0};
+    elm327_link_t link = {mock_exchange, &mock};
+    elm327_protocol_t protocol = ELM327_PROTOCOL_UNKNOWN;
+    assert(elm327_detect_protocol(&link, &protocol));
+    assert(protocol == ELM327_PROTOCOL_ISO14230_4_KWP_FAST && mock.calls == 1);
+
+    link_mock_t undetected = {"ATDPN\r", "A0\r\r>", 0};
+    elm327_link_t undetected_link = {mock_exchange, &undetected};
+    assert(!elm327_detect_protocol(&undetected_link, &protocol));
+    assert(protocol == ELM327_PROTOCOL_UNKNOWN);
+}
+
 int main(void)
 {
     check_transport();
+    check_vin();
+    check_protocol();
     check_multiframe();
     check_blocked_services();
 

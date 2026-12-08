@@ -29,6 +29,28 @@
         "type": "string",
         "pattern": "^[PCBU][0-3][0-9A-F]{3}$"
       }
+    },
+    "vin": {
+      "description": "VIN (ISO 3779) leído por el servicio 09 02. Ausente si el vehículo no lo informa. Dato personal.",
+      "type": "string",
+      "pattern": "^[A-HJ-NPR-Z0-9]{17}$"
+    },
+    "protocol": {
+      "description": "Protocolo OBD detectado por el adaptador. Ausente hasta la primera respuesta.",
+      "enum": [
+        "sae-j1850-pwm",
+        "sae-j1850-vpw",
+        "iso9141-2",
+        "iso14230-4-kwp-5baud",
+        "iso14230-4-kwp-fast",
+        "iso15765-4-can-11-500",
+        "iso15765-4-can-29-500",
+        "iso15765-4-can-11-250",
+        "iso15765-4-can-29-250",
+        "sae-j1939",
+        "user1-can",
+        "user2-can"
+      ]
     }
   }
 }

@@ -164,6 +164,82 @@ size_t obd_simulated_request(void *context, uint8_t service, const uint8_t *data
     }
 }
 
+enum {
+    VIN_INFOTYPE = 0x02,
+    KLINE_VIN_MESSAGES = 5,
+    KLINE_VIN_DATA = 4 // bytes de datos por mensaje de línea K
+};
+
+static bool is_vin_char(uint8_t c)
+{
+    return (c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z' && c != 'I' && c != 'O' && c != 'Q');
+}
+
+// Copia los datos del VIN quitando el relleno 00 inicial y valida 17 caracteres.
+static bool copy_vin(const uint8_t *data, size_t length, char vin[OBD_VIN_LENGTH + 1])
+{
+    while (length > OBD_VIN_LENGTH && *data == 0x00) {
+        ++data;
+        --length;
+    }
+    if (length != OBD_VIN_LENGTH) {
+        return false;
+    }
+    for (size_t i = 0; i < OBD_VIN_LENGTH; ++i) {
+        if (!is_vin_char(data[i])) {
+            return false;
+        }
+    }
+    memcpy(vin, data, OBD_VIN_LENGTH);
+    vin[OBD_VIN_LENGTH] = '\0';
+    return true;
+}
+
+bool obd_parse_vin(const uint8_t *response, size_t length, char vin[OBD_VIN_LENGTH + 1])
+{
+    if (!vin) {
+        return false;
+    }
+    vin[0] = '\0';
+    const uint8_t sid = OBD_SERVICE_VEHICLE_INFO + POSITIVE_RESPONSE_OFFSET;
+    if (!response || length < 3 || response[0] != sid || response[1] != VIN_INFOTYPE) {
+        return false;
+    }
+
+    // Línea K: 5 mensajes de 7 bytes numerados 1..5.
+    if (length == KLINE_VIN_MESSAGES * KLINE_DTC_MESSAGE) {
+        uint8_t data[KLINE_VIN_MESSAGES * KLINE_VIN_DATA];
+        for (size_t m = 0; m < KLINE_VIN_MESSAGES; ++m) {
+            const uint8_t *message = response + m * KLINE_DTC_MESSAGE;
+            if (message[0] != sid || message[1] != VIN_INFOTYPE || message[2] != m + 1) {
+                return false;
+            }
+            memcpy(data + m * KLINE_VIN_DATA, message + 3, KLINE_VIN_DATA);
+        }
+        return copy_vin(data, sizeof data, vin);
+    }
+
+    // CAN: 49 02 <número de elementos = 1> + VIN.
+    return response[2] == 0x01 && copy_vin(response + 3, length - 3, vin);
+}
+
+obd_status_t obd_read_vin(const obd_transport_t *transport, char vin[OBD_VIN_LENGTH + 1])
+{
+    if (!vin) {
+        return OBD_ERR_ARGUMENT;
+    }
+    vin[0] = '\0';
+    const uint8_t infotype = VIN_INFOTYPE;
+    uint8_t response[48];
+    size_t length = 0;
+    obd_status_t status = obd_request(transport, OBD_SERVICE_VEHICLE_INFO, &infotype, 1,
+                                      response, sizeof response, &length);
+    if (status != OBD_OK) {
+        return status;
+    }
+    return obd_parse_vin(response, length, vin) ? OBD_OK : OBD_ERR_MALFORMED;
+}
+
 static bool is_dtc_response(uint8_t sid)
 {
     return sid == OBD_SERVICE_STORED_DTCS + POSITIVE_RESPONSE_OFFSET ||

@@ -1,6 +1,7 @@
 #ifndef DRIVECORE_TELEMETRY_H
 #define DRIVECORE_TELEMETRY_H
 
+#include "dtc_monitor.h"
 #include "gnss.h"
 #include "obd.h"
 
@@ -28,6 +29,14 @@ int telemetry_format_json(const telemetry_sample_t *sample, char *buffer, size_t
 int telemetry_format_json_v2(const telemetry_sample_t *sample, const char *source,
                              const gnss_fix_t *gnss, const char *dtcs, size_t dtc_count,
                              char *buffer, size_t size);
+
+// Muestra simulada v2 del paso step: transporte OBD, GNSS y DTC simulados, con el
+// mismo camino que el vehículo real (obd_request, política y dtc_monitor). monitor
+// conserva los DTC entre pasos y now_ms decide cuándo se releen. sample y fix son
+// opcionales y reciben lo generado (para la OLED y las alertas).
+bool telemetry_simulate_v2(unsigned step, uint32_t now_ms, dtc_monitor_t *monitor,
+                           telemetry_sample_t *sample, gnss_fix_t *fix, char *buffer,
+                           size_t size);
 
 // Genera y serializa una muestra simulada. Devuelve false si no cabe en buffer.
 bool telemetry_format_simulated(unsigned step, char *buffer, size_t size);

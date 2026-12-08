@@ -25,6 +25,38 @@ int main(void)
     assert(strstr(buf, "\"device_id\":\"drivecore-esp32-01\"") != NULL);
     assert(strstr(buf, "\"active_dtcs\":[\"P0118\",\"P0300\"]") != NULL);
     assert(strstr(buf, "\"pending_trips\":2") != NULL);
+    // vin y protocol son opcionales: sin ellos no aparecen.
+    assert(strstr(buf, "\"vin\"") == NULL && strstr(buf, "\"protocol\"") == NULL);
+
+    // 1b. Con vehículo identificado.
+    status.vin = "1D4GP00R55B123456";
+    status.protocol = "iso14230-4-kwp-fast";
+    len = sync_format_status_json(&status, buf, sizeof buf);
+    assert(len > 0 && (size_t)len == strlen(buf));
+    assert(strstr(buf, "\"active_dtcs\":[\"P0118\",\"P0300\"],"
+                       "\"vin\":\"1D4GP00R55B123456\",\"protocol\":\"iso14230-4-kwp-fast\"}") != NULL);
+
+    // Solo protocolo (vehículo sin servicio 09).
+    status.vin = NULL;
+    assert(sync_format_status_json(&status, buf, sizeof buf) > 0);
+    assert(strstr(buf, "\"vin\"") == NULL);
+    assert(strstr(buf, "],\"protocol\":\"iso14230-4-kwp-fast\"}") != NULL);
+
+    // Un VIN o protocolo que rompería el contrato no se serializa.
+    status.vin = "1D4GP00R55B12345";
+    assert(sync_format_status_json(&status, buf, sizeof buf) == -1);
+    status.vin = "1D4GP00R55B12345O";
+    assert(sync_format_status_json(&status, buf, sizeof buf) == -1);
+    status.vin = NULL;
+    status.protocol = "KWP \"fast\"";
+    assert(sync_format_status_json(&status, buf, sizeof buf) == -1);
+    status.protocol = NULL;
+
+    // Buffer corto: error, sin JSON a medias.
+    char tiny[80];
+    status.vin = "1D4GP00R55B123456";
+    assert(sync_format_status_json(&status, tiny, sizeof tiny) == -1);
+    status.vin = NULL;
 
     // 2. Parseo de cursor paginado para descarga reanudable
     sync_cursor_t cursor;

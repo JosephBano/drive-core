@@ -46,7 +46,7 @@ El proyecto Arduino queda en `build/host/drivecore/`, con una unidad de compilac
 archivo C. Abre la [plantilla ESP32 de Wokwi](https://wokwi.com/projects/new/esp32),
 copia `drivecore.ino` a `sketch.ino` y añade los archivos `.c`, `.cpp` y `.h` en pestañas con sus nombres originales.
 Copia `diagram.json` y agrega las librerías de `libraries.txt` desde el Library Manager.
-Al pulsar ▶, el monitor serie emite JSONL, la pantalla OLED muestra el estado y las alertas,
+Al pulsar ▶, el monitor serie emite JSONL `telemetry-v2`, la pantalla OLED muestra el estado, el protocolo y las alertas,
 la microSD registra `/telemetry.jsonl` y el buzzer avisa cuando hay una alerta con audio activo.
 También puedes compilar el mismo sketch con Arduino CLI si tienes instalado el core ESP32 y las librerías.
 
@@ -64,7 +64,7 @@ idf.py build
 
 Abre `firmware/` como carpeta de trabajo en VS Code y ejecuta **Wokwi: Start Simulator**, o ejecuta
 `wokwi-cli .` desde ese directorio con el CLI configurado. Wokwi usa el manifiesto, las imágenes de
-flash y el ELF generados por el build. El firmware nativo emite telemetría en el monitor serie.
+flash y el ELF generados por el build. El firmware nativo emite telemetría `telemetry-v2` simulada en el monitor serie.
 Para cargarlo en la [plantilla web de firmware personalizado](https://wokwi.com/projects/345965837035766355),
 genera `build/uf2.bin` con `idf.py uf2` y selecciona **Upload Firmware and Start Simulation…**.
 [Guía de Wokwi para ESP-IDF](https://docs.wokwi.com/vscode/esp-idf).

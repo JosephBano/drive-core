@@ -15,6 +15,9 @@ typedef struct {
     unsigned pending_trips;
     const char (*active_dtcs)[6];
     size_t active_dtc_count;
+    // Opcionales (NULL = se omiten). El VIN identifica el vehículo: es dato personal.
+    const char *vin;      // 17 caracteres ISO 3779
+    const char *protocol; // identificador de elm327_protocol_id()
 } sync_device_status_t;
 
 typedef struct {

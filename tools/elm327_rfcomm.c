@@ -469,10 +469,24 @@ int main(int argc, char **argv)
             continue;
         }
 
+        // Identificación tras la primera respuesta: con ATSP0 el protocolo se detecta ahí.
         if (!protocol_logged) {
-            if (rfcomm_exchange(&ctx, "ATDP\r", raw, sizeof raw)) {
-                trim_at_reply(raw, clean, sizeof clean);
-                fprintf(stderr, "Protocolo: %s\n", clean);
+            elm327_protocol_t protocol;
+            if (elm327_detect_protocol(&link, &protocol)) {
+                fprintf(stderr, "Protocolo: %s (%s)\n", elm327_protocol_id(protocol),
+                        elm327_protocol_label(protocol));
+            } else {
+                fprintf(stderr, "Protocolo: no detectado\n");
+            }
+
+            char vin[OBD_VIN_LENGTH + 1];
+            obd_status_t vin_status = obd_read_vin(&transport, vin);
+            if (vin_status == OBD_OK) {
+                fprintf(stderr, "VIN:       %s\n", vin);
+            } else if (vin_status == OBD_ERR_MALFORMED) {
+                fprintf(stderr, "VIN:       respuesta inválida\n");
+            } else {
+                fprintf(stderr, "VIN:       no disponible\n");
             }
             protocol_logged = true;
         }

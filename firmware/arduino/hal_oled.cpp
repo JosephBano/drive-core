@@ -67,7 +67,9 @@ void render(const char *firmware_version, const Status &status)
     // Estado de adquisición OBD-II y GNSS
     display.setCursor(0, 13);
     char pulse = (status.obd_pulse) ? '*' : ' ';
-    display.printf("OBD : %s %c", status.obd_reading ? "LEYENDO" : "ESPERA ", pulse);
+    // Durante la conexión se ve el protocolo detectado (o "?" mientras se busca).
+    display.printf("OBD : %s %c %.5s", status.obd_reading ? "LEYENDO" : "ESPERA ", pulse,
+                   status.protocol_label ? status.protocol_label : "?");
 
     // Estado de conexión móvil y sincronización
     display.setCursor(0, 23);

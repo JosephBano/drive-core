@@ -99,3 +99,36 @@ bool telemetry_format_simulated(unsigned step, char *buffer, size_t size)
     int written = telemetry_format_json(&sample, buffer, size);
     return written >= 0 && (size_t)written < size;
 }
+
+bool telemetry_simulate_v2(unsigned step, uint32_t now_ms, dtc_monitor_t *monitor,
+                           telemetry_sample_t *sample, gnss_fix_t *fix, char *buffer,
+                           size_t size)
+{
+    if (!monitor || !buffer || size == 0) {
+        return false;
+    }
+
+    const obd_transport_t transport = {obd_simulated_request, &step};
+    telemetry_sample_t collected;
+    if (!telemetry_collect(&transport, step, &collected)) {
+        return false;
+    }
+    dtc_monitor_poll(monitor, &transport, now_ms);
+
+    gnss_fix_t position = {false, 0.0, 0.0, 0.0};
+    char nmea[128];
+    if (gnss_simulate_rmc(step, nmea, sizeof nmea) == 0 || !gnss_parse_rmc(nmea, &position)) {
+        position.valid = false;
+    }
+
+    if (sample) {
+        *sample = collected;
+    }
+    if (fix) {
+        *fix = position;
+    }
+    int written = telemetry_format_json_v2(&collected, "simulated", &position,
+                                           monitor->stored.codes[0], monitor->stored.count,
+                                           buffer, size);
+    return written >= 0 && (size_t)written < size;
+}

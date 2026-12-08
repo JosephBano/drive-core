@@ -126,9 +126,30 @@ static void check_v2_format(void)
     assert(telemetry_format_json_v2(&sample, "obd2", NULL, NULL, 2, line, sizeof line) == -1);
 }
 
+static void check_simulated_v2(void)
+{
+    dtc_monitor_t monitor;
+    dtc_monitor_init(&monitor, 5000, 1000);
+    telemetry_sample_t sample;
+    gnss_fix_t fix;
+    char line[512];
+
+    // Paso 15: tres DTC almacenados, GNSS con fix.
+    assert(telemetry_simulate_v2(15, 0, &monitor, &sample, &fix, line, sizeof line));
+    assert(sample.sequence == 15 && fix.valid);
+    assert(strstr(line, "\"dtcs\":[\"P0118\",\"P0133\",\"P0300\"]}") != NULL);
+    // Sin releer (no pasó el intervalo) se conservan los DTC aunque el paso no tenga.
+    assert(telemetry_simulate_v2(2, 1000, &monitor, NULL, NULL, line, sizeof line));
+    assert(strstr(line, "\"P0300\"]}") != NULL);
+    // Buffer corto o sin monitor: falla.
+    assert(!telemetry_simulate_v2(2, 1000, &monitor, NULL, NULL, line, 40));
+    assert(!telemetry_simulate_v2(2, 1000, NULL, NULL, NULL, line, sizeof line));
+}
+
 int main(void)
 {
     check_v2_format();
+    check_simulated_v2();
     unsigned step = 3;
     const obd_transport_t simulated = {obd_simulated_request, &step};
     telemetry_sample_t sample;

@@ -88,6 +88,77 @@ bool elm327_initialize(const elm327_link_t *link)
     return true;
 }
 
+static const struct {
+    const char *id;
+    const char *label;
+} PROTOCOLS[] = {
+    [ELM327_PROTOCOL_UNKNOWN] = {NULL, "?"},
+    [ELM327_PROTOCOL_J1850_PWM] = {"sae-j1850-pwm", "PWM"},
+    [ELM327_PROTOCOL_J1850_VPW] = {"sae-j1850-vpw", "VPW"},
+    [ELM327_PROTOCOL_ISO9141_2] = {"iso9141-2", "9141"},
+    [ELM327_PROTOCOL_ISO14230_4_KWP_5BAUD] = {"iso14230-4-kwp-5baud", "KWP5"},
+    [ELM327_PROTOCOL_ISO14230_4_KWP_FAST] = {"iso14230-4-kwp-fast", "KWPF"},
+    [ELM327_PROTOCOL_ISO15765_4_CAN_11_500] = {"iso15765-4-can-11-500", "CAN11"},
+    [ELM327_PROTOCOL_ISO15765_4_CAN_29_500] = {"iso15765-4-can-29-500", "CAN29"},
+    [ELM327_PROTOCOL_ISO15765_4_CAN_11_250] = {"iso15765-4-can-11-250", "CAN11"},
+    [ELM327_PROTOCOL_ISO15765_4_CAN_29_250] = {"iso15765-4-can-29-250", "CAN29"},
+    [ELM327_PROTOCOL_SAE_J1939] = {"sae-j1939", "J1939"},
+    [ELM327_PROTOCOL_USER1_CAN] = {"user1-can", "USR1"},
+    [ELM327_PROTOCOL_USER2_CAN] = {"user2-can", "USR2"},
+};
+
+elm327_protocol_t elm327_parse_protocol(const char *raw)
+{
+    if (!raw) {
+        return ELM327_PROTOCOL_UNKNOWN;
+    }
+    // La respuesta es la última línea con contenido antes del prompt (puede haber eco).
+    const char *line = raw;
+    for (const char *p = raw; *p != '\0'; ++p) {
+        if ((*p == '\r' || *p == '\n') && p[1] != '\0' && p[1] != '\r' && p[1] != '\n' &&
+            p[1] != '>') {
+            line = p + 1;
+        }
+    }
+    while (*line == ' ') {
+        ++line;
+    }
+    if (toupper((unsigned char)line[0]) == 'A') {
+        ++line; // detectado en modo automático
+    }
+    int number = hex_value(line[0]);
+    char next = line[number >= 0 ? 1 : 0];
+    if (number <= 0 || number > ELM327_PROTOCOL_USER2_CAN ||
+        !(next == '\0' || next == '\r' || next == '\n' || next == ' ' || next == '>')) {
+        return ELM327_PROTOCOL_UNKNOWN;
+    }
+    return (elm327_protocol_t)number;
+}
+
+bool elm327_detect_protocol(const elm327_link_t *link, elm327_protocol_t *protocol)
+{
+    char raw[32] = {0};
+    if (!protocol) {
+        return false;
+    }
+    *protocol = ELM327_PROTOCOL_UNKNOWN;
+    if (!exchange_command(link, "ATDPN\r", raw, sizeof raw)) {
+        return false;
+    }
+    *protocol = elm327_parse_protocol(raw);
+    return *protocol != ELM327_PROTOCOL_UNKNOWN;
+}
+
+const char *elm327_protocol_id(elm327_protocol_t protocol)
+{
+    return protocol <= ELM327_PROTOCOL_USER2_CAN ? PROTOCOLS[protocol].id : NULL;
+}
+
+const char *elm327_protocol_label(elm327_protocol_t protocol)
+{
+    return protocol <= ELM327_PROTOCOL_USER2_CAN ? PROTOCOLS[protocol].label : "?";
+}
+
 size_t elm327_request(void *context, uint8_t service, const uint8_t *data, size_t data_len,
                       uint8_t *response, size_t capacity)
 {
