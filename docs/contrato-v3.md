@@ -60,7 +60,7 @@ Hay dos tipos de registro en el mismo JSONL del viaje. El primero de cada viaje 
 
 - **ID estable por parámetro**, con el patrón `^[a-z]+(\.[a-z0-9_]+)+$` (`engine.rpm`, `transmission.temp`, `wheel.speed_fl`). Un ID nunca cambia de significado ni de unidad.
 - **La unidad la fija el catálogo**, no la muestra, para ahorrar bytes. `vehicle-db/standards/` define `engine.rpm` en `rpm` y `engine.coolant_temp` en `°C`. Unidades canónicas: rpm, km/h, °C, kPa, V, %, g/s, grados.
-- **`src`** indica la fuente: `sim`, `j1979`, `j1979-2`, `enhanced`, `can-broadcast` o `aldl`. Sirve para depurar y para la confianza del dato, pero los consumidores deben poder ignorarlo.
+- **`src`** indica la fuente: `sim`, `j1979`, `j1979-2`, `enhanced`, `adapter` (lecturas del propio adaptador, como `ATRV`), `can-broadcast` o `aldl`. Sirve para depurar y para la confianza del dato, pero los consumidores deben poder ignorarlo.
 - **Ausencia en lugar de `null`:** si un parámetro no se pudo leer en esa muestra, no aparece.
 - `uptime_ms` es el tiempo monotónico desde el arranque. La hora absoluta sale del GNSS o del teléfono al sincronizar.
 - `additionalProperties: false` en el sobre de la muestra; `params` admite cualquier ID que cumpla el patrón.

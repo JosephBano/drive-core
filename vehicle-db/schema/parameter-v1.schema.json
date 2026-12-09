@@ -1,0 +1,224 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Catálogo de parámetros DriveCore v1",
+  "description": "Un archivo de vehicle-db/. Las definiciones de consulta (PID/DID que se piden al vehículo) y las de difusión (señales CAN que solo se escuchan) van en listas separadas. Los servicios permitidos por fuente los completa tools/vehicle_db.py a partir de la tabla de docs/seguridad.md.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["format", "version", "title"],
+  "anyOf": [{ "required": ["query"] }, { "required": ["broadcast"] }],
+  "properties": {
+    "format": { "const": "drivecore-parameters" },
+    "version": { "const": 1 },
+    "title": { "type": "string", "minLength": 1 },
+    "reference": { "description": "Documento de origen (norma, hoja de datos, DBC).", "type": "string" },
+    "query": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/query" } },
+    "broadcast": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/broadcast" } }
+  },
+  "$defs": {
+    "id": {
+      "description": "ID estable (docs/contrato-v3.md): nunca cambia de significado ni de unidad.",
+      "type": "string",
+      "pattern": "^[a-z]+(\\.[a-z0-9_]+)+$"
+    },
+    "unit": {
+      "description": "Unidades canónicas de docs/contrato-v3.md.",
+      "enum": ["rpm", "km/h", "°C", "kPa", "V", "%", "g/s", "grados"]
+    },
+    "hex": { "type": "string", "pattern": "^([0-9A-F]{2})+$" },
+    "number_range": {
+      "type": "object",
+      "properties": {
+        "scale": { "type": "number", "not": { "const": 0 } },
+        "offset": { "type": "number" },
+        "min": { "type": "number" },
+        "max": { "type": "number" },
+        "signed": { "type": "boolean" }
+      }
+    },
+    "services_j1979": {
+      "$comment": "tools/vehicle_db.py añade el enum desde docs/seguridad.md.",
+      "type": "string",
+      "pattern": "^[0-9A-F]{2}$"
+    },
+    "services_j1979_2": {
+      "$comment": "tools/vehicle_db.py añade el enum desde docs/seguridad.md.",
+      "type": "string",
+      "pattern": "^[0-9A-F]{2}$"
+    },
+    "services_enhanced": {
+      "$comment": "tools/vehicle_db.py añade el enum desde docs/seguridad.md.",
+      "type": "string",
+      "pattern": "^[0-9A-F]{2}$"
+    },
+    "bit_field": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["key", "name", "byte", "bit"],
+      "properties": {
+        "key": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" },
+        "name": { "type": "string", "minLength": 1 },
+        "byte": { "type": "integer", "minimum": 0, "maximum": 3 },
+        "bit": { "description": "Bit menos significativo del campo (0..7).", "type": "integer", "minimum": 0, "maximum": 7 },
+        "width": { "type": "integer", "minimum": 1, "maximum": 8, "default": 1 }
+      }
+    },
+    "query": {
+      "description": "Parámetro que se consulta: una solicitud al vehículo (o al adaptador) y su decodificación.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "name", "source", "decode", "examples"],
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "name": { "type": "string", "minLength": 1 },
+        "unit": { "$ref": "#/$defs/unit" },
+        "source": { "enum": ["j1979", "j1979-2", "enhanced", "adapter", "aldl"] },
+        "address": {
+          "description": "\"functional\" (0x7DF en CAN, 0x33 en línea K) o la dirección física del módulo en hex.",
+          "anyOf": [{ "const": "functional" }, { "type": "string", "pattern": "^[0-9A-F]{2,8}$" }]
+        },
+        "service": { "type": "string", "pattern": "^[0-9A-F]{2}$" },
+        "pid": { "description": "Identificador de 1 byte (servicios 01, 02, 21).", "type": "string", "pattern": "^[0-9A-F]{2}$" },
+        "did": { "description": "Identificador de 2 bytes (servicio 22).", "type": "string", "pattern": "^[0-9A-F]{4}$" },
+        "command": { "description": "Lectura propia del adaptador, sin tráfico en el bus.", "enum": ["ATRV"] },
+        "decode": { "enum": ["linear", "bitfield", "ascii_number"] },
+        "start": { "description": "Primer byte de datos tras el eco del servicio y el identificador.", "type": "integer", "minimum": 0, "default": 0 },
+        "bytes": { "type": "integer", "minimum": 1, "maximum": 4 },
+        "signed": { "type": "boolean", "default": false },
+        "scale": { "type": "number", "not": { "const": 0 } },
+        "offset": { "type": "number" },
+        "min": { "type": "number" },
+        "max": { "type": "number" },
+        "fields": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/bit_field" } },
+        "notes": { "type": "string" },
+        "examples": {
+          "description": "Respuestas de ejemplo y su valor: el validador las decodifica y compara.",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["value"],
+            "oneOf": [{ "required": ["data"] }, { "required": ["response"] }],
+            "properties": {
+              "data": { "description": "Bytes de datos (sin el eco del servicio ni del identificador).", "$ref": "#/$defs/hex" },
+              "response": { "description": "Respuesta en texto del adaptador.", "type": "string" },
+              "value": { "type": ["number", "object"] }
+            }
+          }
+        }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "source": { "const": "aldl" } }, "required": ["source"] },
+          "then": { "description": "Reservado: el formato ALDL se define cuando haya un vehículo que lo use.", "not": {} }
+        },
+        {
+          "if": { "properties": { "source": { "enum": ["j1979", "j1979-2", "enhanced"] } }, "required": ["source"] },
+          "then": {
+            "required": ["address", "service"],
+            "not": { "required": ["command"] },
+            "if": { "properties": { "service": { "const": "22" } }, "required": ["service"] },
+            "then": { "required": ["did"], "not": { "required": ["pid"] } },
+            "else": { "required": ["pid"], "not": { "required": ["did"] } }
+          }
+        },
+        {
+          "if": { "properties": { "source": { "const": "j1979" } }, "required": ["source"] },
+          "then": { "properties": { "address": { "const": "functional" }, "service": { "$ref": "#/$defs/services_j1979" } } }
+        },
+        {
+          "if": { "properties": { "source": { "const": "j1979-2" } }, "required": ["source"] },
+          "then": { "properties": { "service": { "$ref": "#/$defs/services_j1979_2" } } }
+        },
+        {
+          "if": { "properties": { "source": { "const": "enhanced" } }, "required": ["source"] },
+          "then": {
+            "description": "Las solicitudes ampliadas van a la dirección física del módulo (docs/seguridad.md).",
+            "properties": { "address": { "not": { "const": "functional" } }, "service": { "$ref": "#/$defs/services_enhanced" } }
+          }
+        },
+        {
+          "if": { "properties": { "source": { "const": "adapter" } }, "required": ["source"] },
+          "then": {
+            "required": ["command"],
+            "properties": { "decode": { "const": "ascii_number" } },
+            "allOf": [
+              { "not": { "required": ["address"] } },
+              { "not": { "required": ["service"] } },
+              { "not": { "required": ["pid"] } },
+              { "not": { "required": ["did"] } }
+            ]
+          }
+        },
+        {
+          "if": { "properties": { "decode": { "const": "linear" } }, "required": ["decode"] },
+          "then": {
+            "required": ["unit", "bytes", "scale", "offset", "min", "max"],
+            "not": { "required": ["fields"] }
+          }
+        },
+        {
+          "if": { "properties": { "decode": { "const": "bitfield" } }, "required": ["decode"] },
+          "then": {
+            "required": ["bytes", "fields"],
+            "allOf": [
+              { "not": { "required": ["unit"] } },
+              { "not": { "required": ["scale"] } },
+              { "not": { "required": ["offset"] } },
+              { "not": { "required": ["min"] } },
+              { "not": { "required": ["max"] } },
+              { "not": { "required": ["signed"] } }
+            ]
+          }
+        },
+        {
+          "if": { "properties": { "decode": { "const": "ascii_number" } }, "required": ["decode"] },
+          "then": {
+            "required": ["unit", "min", "max"],
+            "allOf": [
+              { "not": { "required": ["bytes"] } },
+              { "not": { "required": ["scale"] } },
+              { "not": { "required": ["fields"] } }
+            ]
+          }
+        }
+      ]
+    },
+    "broadcast": {
+      "description": "Señal que un módulo difunde por CAN (como en un DBC). Se lee escuchando, sin transmitir nada.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "name", "unit", "source", "can_id", "start_bit", "length", "byte_order", "scale", "offset", "min", "max", "examples"],
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "name": { "type": "string", "minLength": 1 },
+        "unit": { "$ref": "#/$defs/unit" },
+        "source": { "const": "can-broadcast" },
+        "can_id": { "description": "3 dígitos (11 bits) u 8 (29 bits).", "type": "string", "pattern": "^([0-7][0-9A-F]{2}|[01][0-9A-F]{7})$" },
+        "start_bit": { "description": "Convención DBC: bit menos significativo (little_endian) o más significativo (big_endian).", "type": "integer", "minimum": 0, "maximum": 511 },
+        "length": { "type": "integer", "minimum": 1, "maximum": 64 },
+        "byte_order": { "enum": ["little_endian", "big_endian"] },
+        "signed": { "type": "boolean", "default": false },
+        "scale": { "type": "number", "not": { "const": 0 } },
+        "offset": { "type": "number" },
+        "min": { "type": "number" },
+        "max": { "type": "number" },
+        "cycle_ms": { "type": "integer", "minimum": 1 },
+        "notes": { "type": "string" },
+        "examples": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["frame", "value"],
+            "properties": {
+              "frame": { "description": "Datos de la trama (1 a 64 bytes).", "$ref": "#/$defs/hex" },
+              "value": { "type": "number" }
+            }
+          }
+        }
+      }
+    }
+  }
+}

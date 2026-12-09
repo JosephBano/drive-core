@@ -36,6 +36,8 @@ test-contracts: $(BIN)/simulate $(BIN)/simulate_status
 	$(BIN)/simulate_status > $(BIN)/contract-sync-status.jsonl
 	$(PYTHON) tests/check_contracts.py $(BIN)/contract-telemetry.jsonl \
 		$(BIN)/contract-telemetry-v2.jsonl $(BIN)/contract-sync-status.jsonl
+	$(PYTHON) tools/vehicle_db.py check
+	$(PYTHON) tests/check_vehicle_db.py
 
 test-mobile:
 	node --test mobile/tests/syncClient.test.mjs

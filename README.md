@@ -107,6 +107,7 @@ genera `build/uf2.bin` con `idf.py uf2` y selecciona **Upload Firmware and Start
 | --- | --- |
 | `firmware/` | ESP-IDF, FreeRTOS, simulador OBD-II y configuración Wokwi |
 | `contracts/` | Formato de la telemetría |
+| `vehicle-db/` | [Catálogo de parámetros](vehicle-db/README.md): consultas (PID/DID) y señales difundidas, validado contra `docs/seguridad.md` |
 | `tests/` | Pruebas que se ejecutan en el computador |
 | `mobile/` | Espacio para la app React Native |
 | `hardware/` | Espacio para esquemáticos y PCB |

@@ -1,0 +1,72 @@
+{
+  "format": "drivecore-parameters",
+  "version": 1,
+  "title": "SAE J1979 / ISO 15031-5: servicio 01 (datos actuales)",
+  "reference": "SAE J1979, anexo B (definición de los PID)",
+  "query": [
+    {
+      "id": "engine.rpm",
+      "name": "Régimen del motor",
+      "unit": "rpm",
+      "source": "j1979",
+      "address": "functional",
+      "service": "01",
+      "pid": "0C",
+      "decode": "linear",
+      "bytes": 2,
+      "signed": false,
+      "scale": 0.25,
+      "offset": 0,
+      "min": 0,
+      "max": 16383.75,
+      "notes": "(256·A + B) / 4.",
+      "examples": [
+        { "data": "0C96", "value": 805.5 },
+        { "data": "1AF8", "value": 1726 },
+        { "data": "FFFF", "value": 16383.75 }
+      ]
+    },
+    {
+      "id": "vehicle.speed",
+      "name": "Velocidad del vehículo",
+      "unit": "km/h",
+      "source": "j1979",
+      "address": "functional",
+      "service": "01",
+      "pid": "0D",
+      "decode": "linear",
+      "bytes": 1,
+      "signed": false,
+      "scale": 1,
+      "offset": 0,
+      "min": 0,
+      "max": 255,
+      "examples": [
+        { "data": "00", "value": 0 },
+        { "data": "50", "value": 80 }
+      ]
+    },
+    {
+      "id": "engine.coolant_temp",
+      "name": "Temperatura del refrigerante",
+      "unit": "°C",
+      "source": "j1979",
+      "address": "functional",
+      "service": "01",
+      "pid": "05",
+      "decode": "linear",
+      "bytes": 1,
+      "signed": false,
+      "scale": 1,
+      "offset": -40,
+      "min": -40,
+      "max": 215,
+      "notes": "A − 40.",
+      "examples": [
+        { "data": "82", "value": 90 },
+        { "data": "00", "value": -40 },
+        { "data": "FF", "value": 215 }
+      ]
+    }
+  ]
+}

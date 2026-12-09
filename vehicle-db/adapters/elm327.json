@@ -1,0 +1,23 @@
+{
+  "format": "drivecore-parameters",
+  "version": 1,
+  "title": "Adaptador ELM327: lecturas propias, sin tráfico en el bus",
+  "reference": "Hoja de datos del ELM327, comando ATRV",
+  "query": [
+    {
+      "id": "vehicle.battery_voltage",
+      "name": "Voltaje en el conector OBD (pin 16)",
+      "unit": "V",
+      "source": "adapter",
+      "command": "ATRV",
+      "decode": "ascii_number",
+      "min": 0,
+      "max": 40,
+      "notes": "Lo mide el adaptador: no despierta módulos. Puede diferir 0,1–0,2 V del voltaje en los bornes de la batería. En telemetry-v2 es battery_v.",
+      "examples": [
+        { "response": "12.4V", "value": 12.4 },
+        { "response": " 13.8V", "value": 13.8 }
+      ]
+    }
+  ]
+}

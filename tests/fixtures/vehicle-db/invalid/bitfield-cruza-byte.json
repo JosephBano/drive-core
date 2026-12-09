@@ -1,0 +1,41 @@
+{
+  "format": "drivecore-parameters",
+  "version": 1,
+  "title": "Prueba",
+  "query": [
+    {
+      "id": "obd.monitor_status",
+      "name": "Estado de los monitores desde el borrado de DTC",
+      "source": "j1979",
+      "address": "functional",
+      "service": "01",
+      "pid": "01",
+      "decode": "bitfield",
+      "bytes": 4,
+      "fields": [
+        {
+          "key": "mil",
+          "name": "Testigo MIL encendido",
+          "byte": 0,
+          "bit": 7
+        },
+        {
+          "key": "dtc_count",
+          "name": "DTC confirmados",
+          "byte": 0,
+          "bit": 3,
+          "width": 7
+        }
+      ],
+      "examples": [
+        {
+          "data": "00076500",
+          "value": {
+            "mil": false,
+            "dtc_count": 0
+          }
+        }
+      ]
+    }
+  ]
+}

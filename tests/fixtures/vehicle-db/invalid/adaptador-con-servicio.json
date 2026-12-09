@@ -1,0 +1,24 @@
+{
+  "format": "drivecore-parameters",
+  "version": 1,
+  "title": "Prueba",
+  "query": [
+    {
+      "id": "vehicle.battery_voltage",
+      "name": "V",
+      "unit": "V",
+      "source": "adapter",
+      "command": "ATRV",
+      "service": "01",
+      "decode": "ascii_number",
+      "min": 0,
+      "max": 40,
+      "examples": [
+        {
+          "response": "12.4V",
+          "value": 12.4
+        }
+      ]
+    }
+  ]
+}
