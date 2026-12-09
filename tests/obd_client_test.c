@@ -461,7 +461,7 @@ static void check_hostile_adapter_name(void)
     vclock_t clock = {5000};
     elm327_fake_t fake;
     elm327_fake_init(&fake);
-    fake.name = "EVIL\x1b[2J\tX";
+    fake.name = "EVIL\x1b[2J\tX\xc2\x9b" "2J";
     fake_stream_t s;
     elm327_stream_t stream;
     stream_setup(&s, &stream, &clock, &fake);
@@ -473,7 +473,7 @@ static void check_hostile_adapter_name(void)
     const obd_client_io_t io = {cap_log, cap_emit, NULL, &cap};
     assert(obd_client_init(&client, &config, elm327_stream_exchange, &stream, vclock, io, NULL));
     obd_client_step(&client, NULL);
-    assert(logged(&cap, "Adaptador: EVIL?[2J?X"));
+    assert(logged(&cap, "Adaptador: EVIL?[2J?X??2J"));
     for (unsigned i = 0; i < cap.log_count && i < 64; ++i) {
         for (const char *c = cap.logs[i]; *c; ++c) {
             assert((unsigned char)*c >= 0x20 && (unsigned char)*c != 0x7F);

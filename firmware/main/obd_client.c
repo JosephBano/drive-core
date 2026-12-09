@@ -126,6 +126,12 @@ static void log_adapter_name(obd_client_t *client)
                               ELM327_TIMEOUT_AT_MS)) {
         char *name = raw + strspn(raw, "\r\n ");
         name[strcspn(name, "\r\n>")] = '\0';
+        // Texto del adaptador: solo ASCII imprimible (sin controles C1 en UTF-8).
+        for (char *c = name; *c != '\0'; ++c) {
+            if ((unsigned char)*c < 0x20 || (unsigned char)*c > 0x7E) {
+                *c = '?';
+            }
+        }
         logf_line(client, "Adaptador: %s", name);
     }
 }

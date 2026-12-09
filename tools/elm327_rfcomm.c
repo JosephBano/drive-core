@@ -14,6 +14,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -362,7 +363,12 @@ static void save_protocol_memory(void *context, const protocol_memory_t *memory)
     char text[512];
     int written = protocol_memory_format(memory, text, sizeof text);
     // Contiene el VIN: solo legible por el usuario.
+    // open() con 0600 no cambia un archivo que ya existía: fchmod lo corrige.
     int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+    if (fd >= 0 && fchmod(fd, 0600) != 0) {
+        close(fd);
+        fd = -1;
+    }
     FILE *file = fd >= 0 ? fdopen(fd, "w") : NULL;
     if (fd >= 0 && !file) {
         close(fd);
