@@ -25,6 +25,19 @@ CATALOG_DIR = ROOT / "vehicle-db"
 SCHEMA_PATH = CATALOG_DIR / "schema" / "parameter-v1.schema.json"
 SECURITY_DOC = ROOT / "docs" / "seguridad.md"
 QUERY_SOURCES = ("j1979", "j1979-2", "enhanced")
+# Servicios de DTC: no devuelven parámetros (los DTC van por dtc_monitor).
+DTC_SERVICES = {"03", "07", "0A", "19"}
+# Archivos compartidos por todos los vehículos: sus IDs no se repiten entre sí.
+SHARED_DIRS = ("standards", "adapters")
+SERVICES_SECTION = "## Servicios de diagnóstico permitidos"
+# Estados de la tabla que permiten un servicio, y para qué fuentes. Cualquier otro texto
+# que empiece por "Permitido" es un error: el documento cambió y esto debe actualizarse.
+PERMITTED_STATES = {
+    "Permitido": QUERY_SOURCES,
+    "Permitido solo desde perfiles verificados (M4)": ("enhanced",),
+    "Permitido solo desde perfiles verificados o J1979-2 (M4)": ("enhanced", "j1979-2"),
+    "Permitido para J1979-2 (M4)": ("j1979-2",),
+}
 SCHEMA_SERVICE_DEFS = {"j1979": "services_j1979", "j1979-2": "services_j1979_2",
                        "enhanced": "services_enhanced"}
 
@@ -34,40 +47,39 @@ SCHEMA_SERVICE_DEFS = {"j1979": "services_j1979", "j1979-2": "services_j1979_2",
 def allowed_services(doc_path=SECURITY_DOC):
     """Servicios permitidos por fuente, leídos de la tabla de servicios.
 
-    "Permitido" vale para toda consulta al vehículo. Los permitidos con condición (M4)
-    dicen a quién: "perfiles verificados" → enhanced, "J1979-2" → j1979-2. Un estado que
-    empiece por "Permitido" y no se entienda es un error: el documento cambió y este
-    validador debe actualizarse con él.
+    Solo se lee la sección de servicios permitidos. Un servicio repetido o un estado que no
+    está en PERMITTED_STATES ni empieza por "Bloqueado" es un error, no un permiso.
     """
     allowed = {source: set() for source in QUERY_SOURCES}
-    rows = 0
+    seen = set()
+    in_section = False
     for line in doc_path.read_text(encoding="utf-8").splitlines():
+        if line.startswith("## "):
+            in_section = line.strip() == SERVICES_SECTION
+            continue
+        if not in_section:
+            continue
         cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
         if len(cells) != 3:
             continue
-        services = re.findall(r"`([0-9A-F]{2})`", cells[0])
+        services = [s.upper() for s in re.findall(r"`([0-9A-Fa-f]{2})`", cells[0])]
         if not services:
             continue
-        rows += 1
-        state = cells[2].replace("*", "")
-        if state == "Permitido":
-            targets = QUERY_SOURCES
-        elif state.startswith("Permitido"):
-            targets = []
-            if "perfiles verificados" in state:
-                targets.append("enhanced")
-            if "J1979-2" in state:
-                targets.append("j1979-2")
-            if not targets:
-                raise ValueError(f"{doc_path}: estado no reconocido: {state!r}")
+        for service in services:
+            if service in seen:
+                raise ValueError(f"{doc_path}: el servicio {service} aparece dos veces")
+            seen.add(service)
+        state = cells[2].replace("*", "").strip()
+        if state in PERMITTED_STATES:
+            targets = PERMITTED_STATES[state]
         elif state.startswith("Bloqueado"):
-            targets = []
+            targets = ()
         else:
             raise ValueError(f"{doc_path}: estado no reconocido: {state!r}")
         for source in targets:
             allowed[source].update(services)
-    if rows == 0:
-        raise ValueError(f"{doc_path}: no se encontró la tabla de servicios")
+    if not seen:
+        raise ValueError(f"{doc_path}: no se encontró la tabla de '{SERVICES_SECTION}'")
     return {source: sorted(services) for source, services in allowed.items()}
 
 
@@ -100,12 +112,13 @@ def decode_linear(definition, data):
 
 
 def decode_bitfield(definition, data):
-    if len(data) < definition["bytes"]:
-        raise ValueError(f"faltan bytes: se necesitan {definition['bytes']}, hay {len(data)}")
+    start = definition.get("start", 0)
+    if len(data) < start + definition["bytes"]:
+        raise ValueError(f"faltan bytes: se necesitan {start + definition['bytes']}, hay {len(data)}")
     values = {}
     for field in definition["fields"]:
         width = field.get("width", 1)
-        value = (data[field["byte"]] >> field["bit"]) & ((1 << width) - 1)
+        value = (data[start + field["byte"]] >> field["bit"]) & ((1 << width) - 1)
         values[field["key"]] = bool(value) if width == 1 else value
     return values
 
@@ -149,6 +162,21 @@ def close(a, b):
     return math.isclose(a, b, rel_tol=1e-9, abs_tol=1e-9)
 
 
+def same_bitfield(definition, expected, value):
+    """Compara un ejemplo de bitfield sin confundir True con 1: un campo de 1 bit es bool,
+    uno más ancho es entero."""
+    if not isinstance(expected, dict) or set(expected) != set(value):
+        return False
+    widths = {field["key"]: field.get("width", 1) for field in definition["fields"]}
+    for key, wanted in expected.items():
+        if widths[key] == 1:
+            if not isinstance(wanted, bool) or wanted != value[key]:
+                return False
+        elif isinstance(wanted, bool) or not isinstance(wanted, int) or wanted != value[key]:
+            return False
+    return True
+
+
 # ---- Comprobaciones ----
 
 def _where(kind, index, definition):
@@ -157,6 +185,9 @@ def _where(kind, index, definition):
 
 def check_query(definition, where, errors):
     decode = definition["decode"]
+    if definition.get("service") in DTC_SERVICES:
+        errors.append(f"{where}: el servicio {definition['service']} es de DTC y no define "
+                      "parámetros (los DTC se leen con dtc_monitor)")
     if decode == "linear":
         low, high = representable_range(definition["scale"], definition["offset"],
                                         8 * definition["bytes"], definition.get("signed", False))
@@ -166,6 +197,7 @@ def check_query(definition, where, errors):
             errors.append(f"{where}: el rango [{definition['min']}, {definition['max']}] no es "
                           f"representable con estos bytes (va de {low:g} a {high:g})")
     if decode == "bitfield":
+        before = len(errors)
         keys = set()
         for field in definition["fields"]:
             if field["byte"] >= definition["bytes"]:
@@ -175,6 +207,8 @@ def check_query(definition, where, errors):
             if field["key"] in keys:
                 errors.append(f"{where}: campo repetido {field['key']}")
             keys.add(field["key"])
+        if len(errors) > before:
+            return  # con campos mal ubicados los ejemplos no se pueden decodificar
     if decode == "ascii_number" and definition["min"] > definition["max"]:
         errors.append(f"{where}: min mayor que max")
 
@@ -197,7 +231,7 @@ def check_query(definition, where, errors):
             continue
         expected = example["value"]
         if decode == "bitfield":
-            if expected != value:
+            if not same_bitfield(definition, expected, value):
                 errors.append(f"{tag}: se esperaba {expected}, la decodificación da {value}")
         elif not isinstance(expected, (int, float)) or not close(value, expected):
             errors.append(f"{tag}: se esperaba {expected}, la decodificación da {value:g}")
@@ -221,6 +255,8 @@ def check_broadcast(definition, where, errors):
             continue
         if not close(value, example["value"]):
             errors.append(f"{tag}: se esperaba {example['value']}, la decodificación da {value:g}")
+        elif not definition["min"] - 1e-9 <= value <= definition["max"] + 1e-9:
+            errors.append(f"{tag}: {value:g} está fuera de [{definition['min']}, {definition['max']}]")
 
 
 def request_key(definition):
@@ -230,8 +266,14 @@ def request_key(definition):
             definition.get("pid") or definition.get("did"), definition.get("start", 0))
 
 
-def check_document(document, validator, seen_ids=None):
-    """Errores de un catálogo ya leído. seen_ids comparte los IDs entre archivos."""
+def check_document(document, validator, seen_ids=None, origin="", shared=False):
+    """Errores de un catálogo ya leído.
+
+    seen_ids comparte los IDs entre archivos: un ID se define una vez por archivo. Entre
+    archivos puede repetirse (dos vehículos con transmission.temp, o un perfil que lee
+    engine.coolant_temp por otra fuente) siempre con la misma unidad (docs/contrato-v3.md),
+    salvo entre archivos compartidos (standards/, adapters/), donde sería ambiguo.
+    """
     schema_errors = sorted(validator.iter_errors(document), key=lambda e: list(e.path))
     if schema_errors:
         messages = []
@@ -263,10 +305,17 @@ def check_document(document, validator, seen_ids=None):
         for index, definition in enumerate(document.get(kind, [])):
             where = _where(kind, index, definition)
             ident = definition["id"]
-            if ident in seen_ids:
-                errors.append(f"{where}: ID repetido (ya definido en {seen_ids[ident]})")
-            else:
-                seen_ids[ident] = where
+            unit = definition.get("unit")
+            previous = seen_ids.get(ident, [])
+            for other_origin, other_where, other_unit, other_shared in previous:
+                if other_origin == origin:
+                    errors.append(f"{where}: ID repetido en el archivo (ya definido en {other_where})")
+                elif shared and other_shared:
+                    errors.append(f"{where}: ID repetido entre catálogos compartidos ({other_origin})")
+                elif unit != other_unit:
+                    errors.append(f"{where}: {ident} usa '{unit}' y en {other_origin} '{other_unit}'; "
+                                  "un ID nunca cambia de unidad")
+            seen_ids.setdefault(ident, []).append((origin, where, unit, shared))
             if kind == "query":
                 key = request_key(definition)
                 if key in requests:
@@ -286,6 +335,14 @@ def catalog_files():
     return sorted(p for p in CATALOG_DIR.rglob("*.json") if "schema" not in p.relative_to(CATALOG_DIR).parts)
 
 
+def is_shared(path):
+    try:
+        parts = Path(path).resolve().relative_to(CATALOG_DIR).parts
+    except ValueError:
+        return False
+    return bool(parts) and parts[0] in SHARED_DIRS
+
+
 def check_files(paths, validator=None):
     """Valida los archivos y devuelve {ruta: [errores]} (IDs únicos entre todos)."""
     validator = validator or Draft202012Validator(load_schema())
@@ -297,7 +354,7 @@ def check_files(paths, validator=None):
         except ValueError as error:
             results[path] = [f"JSON inválido: {error}"]
             continue
-        results[path] = check_document(document, validator, seen_ids)
+        results[path] = check_document(document, validator, seen_ids, str(path), is_shared(path))
     return results
 
 

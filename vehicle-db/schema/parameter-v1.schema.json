@@ -24,17 +24,7 @@
       "description": "Unidades canónicas de docs/contrato-v3.md.",
       "enum": ["rpm", "km/h", "°C", "kPa", "V", "%", "g/s", "grados"]
     },
-    "hex": { "type": "string", "pattern": "^([0-9A-F]{2})+$" },
-    "number_range": {
-      "type": "object",
-      "properties": {
-        "scale": { "type": "number", "not": { "const": 0 } },
-        "offset": { "type": "number" },
-        "min": { "type": "number" },
-        "max": { "type": "number" },
-        "signed": { "type": "boolean" }
-      }
-    },
+    "hex": { "type": "string", "pattern": "^([0-9A-F]{2})+$", "maxLength": 128 },
     "services_j1979": {
       "$comment": "tools/vehicle_db.py añade el enum desde docs/seguridad.md.",
       "type": "string",
@@ -174,10 +164,15 @@
         {
           "if": { "properties": { "decode": { "const": "ascii_number" } }, "required": ["decode"] },
           "then": {
+            "description": "Solo para lecturas del adaptador; el número se toma tal cual.",
             "required": ["unit", "min", "max"],
+            "properties": { "source": { "const": "adapter" } },
             "allOf": [
               { "not": { "required": ["bytes"] } },
+              { "not": { "required": ["start"] } },
+              { "not": { "required": ["signed"] } },
               { "not": { "required": ["scale"] } },
+              { "not": { "required": ["offset"] } },
               { "not": { "required": ["fields"] } }
             ]
           }

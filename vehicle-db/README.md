@@ -11,8 +11,8 @@ vehicle-db/
 └── adapters/elm327.json              lecturas del propio adaptador (ATRV)
 ```
 
-Más adelante, `vehicles/<marca>/<modelo>.json` reunirá lo propio de un modelo: parámetros
-ampliados (servicios 21/22, M4) y señales difundidas por CAN.
+Más adelante, `profiles/<marca>/<modelo>-<año>.json` reunirá lo propio de un modelo (M4.2, #25):
+parámetros ampliados (servicios 21/22) y señales difundidas por CAN.
 
 ## Consulta y difusión
 
@@ -27,12 +27,12 @@ Son dos tipos de definición distintos y van en listas separadas del mismo archi
 
 | Campo | Obligatorio | Descripción |
 |---|---|---|
-| `id` | sí | ID estable (`^[a-z]+(\.[a-z0-9_]+)+$`). Nunca cambia de significado ni de unidad |
+| `id` | sí | ID estable (`^[a-z]+(\.[a-z0-9_]+)+$`). Nunca cambia de significado ni de unidad. Una vez por archivo; entre archivos puede repetirse con la misma unidad (dos modelos con `transmission.temp`), salvo entre `standards/` y `adapters/` |
 | `name` | sí | Nombre legible |
 | `unit` | `linear`, `ascii_number` | Unidad canónica: rpm, km/h, °C, kPa, V, %, g/s, grados |
 | `source` | sí | `j1979`, `j1979-2`, `enhanced`, `adapter` |
 | `address` | consultas al vehículo | `functional` (legislado) o la dirección física del módulo en hex. `enhanced` exige dirección física |
-| `service` | consultas al vehículo | Servicio en hex. Solo los permitidos para esa fuente en `docs/seguridad.md` |
+| `service` | consultas al vehículo | Servicio en hex. Solo los permitidos para esa fuente en `docs/seguridad.md`; los de DTC (03, 07, 0A, 19) no definen parámetros |
 | `pid` / `did` | consultas al vehículo | `pid` (1 byte) para 01, 02 y 21; `did` (2 bytes) para 22. Nunca los dos |
 | `command` | `adapter` | Lectura propia del adaptador, sin tráfico en el bus (`ATRV`) |
 | `decode` | sí | `linear`, `bitfield` o `ascii_number` |
