@@ -34,6 +34,12 @@ Observado con DriveCore el 2026-12-07 (ELM327 v2.3 por Bluetooth, motor en ralen
 - Ciclo completo con DriveCore (M0.6): en reposo a 11,7 V, el arranque subió a 12,5 V en 10 s y lo despertó (primera muestra 2 s después, con `ATSPA5`); al apagar el motor pasó a sospecha con RPM 0 y, tras quitar la llave, a reposo.
 - `ATRV` con el motor en ralentí bajó de 13,1 V a 11,9–12,0 V al encender el desempañador trasero, las luces bajas y la luz de lectura: en ralentí el alternador no cubre esas cargas. El voltaje por sí solo no indica motor apagado (M0.6): hay que combinarlo con la falta de respuesta OBD o RPM = 0.
 
+Observado el 2026-12-09 ([bitácora](bitacora/2026-12-09-aveo-esp8266.md)), con el cliente del firmware en un ESP8266:
+
+- Batería probada en taller el 2026-12-03: salud 100 %, 385 CCA (nominal 365 A), carga 38 % (12,23 V), "BUENO, RECARGA".
+- Con el motor en marcha, `ATRV` 12,0–12,8 V en ralentí y 12,3–12,5 V a 1300–2500 RPM: la carga no sube con las RPM. Pendiente medir el sistema de carga en los bornes.
+- Si el adaptador se desconecta más de 30 s con el motor en marcha, DriveCore entra en reposo; al volver, con estos voltajes, no hay subida que lo despierte. Por eso, en reposo, si el voltaje vuelve tras un corte se consulta RPM una vez.
+
 **Tiida 2011.** Si confirma CAN, es el primer vehículo donde probar: TWAI más un transceptor SN65HVD230 en modo listen-only, una captura de 30 segundos y su decodificación con cantools. Si el puerto muestra tráfico difundido, es candidato para evaluar DBC de OpenDBC.
 
 **Picanto 2022.** La lectura legislada debe funcionar a través del gateway. OpenDBC tiene DBC genéricos de Hyundai/Kia, pero el tráfico difundido probablemente no llegue al puerto OBD, así que la captura lo confirma o lo descarta. Los parámetros ampliados se buscarían con `0x22` hacia direcciones físicas (ECU de motor en `7E0`/`7E8`).
