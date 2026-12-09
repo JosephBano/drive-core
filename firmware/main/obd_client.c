@@ -186,8 +186,11 @@ static bool sample_vehicle(obd_client_t *client, power_action_t action, uint32_t
     bool was_connected = session->connected;
 
     if (!elm327_session_ensure(session, now)) {
-        // Un intento fallido de conectar cuenta como silencio; la espera no.
+        // Un intento fallido de conectar cuenta como silencio; la espera no. Tampoco hubo
+        // voltaje: sin esto el monitor recordaría el último ATRV y, si el adaptador vuelve
+        // ya en reposo, no consultaría las RPM (se quedaba dormido con el motor en marcha).
         input.obd_tried = session->failures != failures_before;
+        input.voltage_tried = input.obd_tried;
         if (session->failures != client->logged_failures) {
             logf_line(client, "Adaptador sin respuesta; reintento en %u ms.",
                       (unsigned)elm327_session_backoff_ms(session));
@@ -279,6 +282,10 @@ uint32_t obd_client_step(obd_client_t *client, bool *emitted)
                       (unsigned)client->power.config.voltage_probe_ms);
         }
         client->power_state = client->power.state;
+    } else if (action == POWER_ACTION_PROBE_OBD && client->power.state == POWER_SLEEP) {
+        // El sondeo conectó la sesión pero el motor sigue apagado: queda suspendida, para
+        // reiniciar el adaptador al despertar como tras cualquier reposo.
+        elm327_session_suspend(&client->session);
     }
 
     if (emitted) {

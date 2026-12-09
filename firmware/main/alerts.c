@@ -3,11 +3,13 @@
 #include <stdio.h>
 #include <string.h>
 
-static const double RPM_THRESHOLD = 2600.0;
-static const double COOLANT_THRESHOLD = 85.0;
-
-alert_t alerts_evaluate(double rpm, double coolant_c, const char *first_dtc)
+alert_t alerts_evaluate(const alerts_config_t *config, double rpm, double coolant_c,
+                        const char *first_dtc)
 {
+    static const alerts_config_t vehicle = ALERTS_CONFIG_VEHICLE;
+    if (!config) {
+        config = &vehicle;
+    }
     alert_t alert = {0};
     if (first_dtc && first_dtc[0]) {
         alert.active = true;
@@ -15,8 +17,8 @@ alert_t alerts_evaluate(double rpm, double coolant_c, const char *first_dtc)
         return alert;
     }
 
-    const bool high_temp = coolant_c >= COOLANT_THRESHOLD;
-    const bool high_rpm = rpm >= RPM_THRESHOLD;
+    const bool high_temp = coolant_c >= config->coolant_max_c;
+    const bool high_rpm = config->rpm_max > 0.0 && rpm >= config->rpm_max;
     if (high_temp || high_rpm) {
         alert.active = true;
         const char *reason = high_temp && high_rpm ? "TEMP+RPM" :

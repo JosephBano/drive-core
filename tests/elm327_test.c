@@ -363,6 +363,16 @@ static void check_bus_init_and_voltage(void)
            ELM327_ERR_BUS_ERROR);
     assert(elm327_parse_hex_response("BUS INIT: ...OK\r\r>", bytes, sizeof bytes, &len) ==
            ELM327_ERR_EMPTY);
+    assert(elm327_parse_hex_response("bus init: ...ok\r\r>", bytes, sizeof bytes, &len) ==
+           ELM327_ERR_EMPTY);
+
+    // Comandos que se pueden enviar: empiezan por un carácter visible y llevan CR.
+    assert(elm327_command_sendable("ATRV\r"));
+    const char *unsendable[] = {"", "\r", " \r", "\t\r", " ATRV\r", "ATRV", "\x7F\r"};
+    for (size_t i = 0; i < sizeof unsendable / sizeof unsendable[0]; ++i) {
+        assert(!elm327_command_sendable(unsendable[i]));
+    }
+    assert(!elm327_command_sendable(NULL));
 
     double volts = 0.0;
     link_mock_t battery = {"ATRV\r", "11.8V\r\r>", 0, 0};
@@ -375,6 +385,13 @@ static void check_bus_init_and_voltage(void)
     link_mock_t spaced = {"ATRV\r", " 13.2V\r\r>", 0, 0};
     elm327_link_t spaced_link = ELM327_LINK(mock_exchange, &spaced);
     assert(elm327_read_voltage(&spaced_link, &volts) && fabs(volts - 13.2) < 1e-9);
+    // Espacios alrededor de la V, como acepta el catálogo (ascii_number).
+    const char *loose[] = {"12.4 V\r\r>", "12.4V \r\r>", "12.4 v \r>"};
+    for (size_t i = 0; i < sizeof loose / sizeof loose[0]; ++i) {
+        link_mock_t ok = {"ATRV\r", loose[i], 0, 0};
+        elm327_link_t ok_link = ELM327_LINK(mock_exchange, &ok);
+        assert(elm327_read_voltage(&ok_link, &volts) && fabs(volts - 12.4) < 1e-9);
+    }
     const char *invalid[] = {"?\r>", "V\r>", " \r>", "12.3\r>", "-1.0V\r>", "99.0V\r>", "1x.2V\r>"};
     for (size_t i = 0; i < sizeof invalid / sizeof invalid[0]; ++i) {
         link_mock_t bad = {"ATRV\r", invalid[i], 0, 0};

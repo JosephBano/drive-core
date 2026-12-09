@@ -52,6 +52,16 @@ static bool contains_token_ci(const char *haystack, const char *needle)
     return false;
 }
 
+static bool starts_with_ci(const char *text, const char *prefix)
+{
+    for (; *prefix; ++text, ++prefix) {
+        if (toupper((unsigned char)*text) != toupper((unsigned char)*prefix)) {
+            return false;
+        }
+    }
+    return true;
+}
+
 bool elm327_is_ok_response(const char *raw)
 {
     if (!raw) {
@@ -60,12 +70,15 @@ bool elm327_is_ok_response(const char *raw)
     return contains_token_ci(raw, "OK");
 }
 
+bool elm327_command_sendable(const char *command)
+{
+    return command && command[0] > ' ' && command[0] < 0x7F && strchr(command, '\r');
+}
+
 static bool exchange_command(elm327_link_t *link, const char *command, char *response,
                              size_t capacity, uint32_t timeout_ms)
 {
-    // Nunca un comando vacío ni un CR suelto: el ELM327 repetiría el último comando,
-    // que pudo enviar otra aplicación y no pasaría por la política de servicios.
-    if (!link || !link->exchange || !command || strlen(command) < 2 || command[0] == '\r') {
+    if (!link || !link->exchange || !elm327_command_sendable(command)) {
         return false;
     }
     bool ok = link->exchange(link->context, command, response, capacity, timeout_ms) &&
@@ -168,12 +181,12 @@ bool elm327_detect_protocol(elm327_link_t *link, elm327_protocol_t *protocol)
 
 const char *elm327_protocol_id(elm327_protocol_t protocol)
 {
-    return protocol <= ELM327_PROTOCOL_USER2_CAN ? PROTOCOLS[protocol].id : NULL;
+    return (unsigned)protocol <= ELM327_PROTOCOL_USER2_CAN ? PROTOCOLS[protocol].id : NULL;
 }
 
 const char *elm327_protocol_label(elm327_protocol_t protocol)
 {
-    return protocol <= ELM327_PROTOCOL_USER2_CAN ? PROTOCOLS[protocol].label : "?";
+    return (unsigned)protocol <= ELM327_PROTOCOL_USER2_CAN ? PROTOCOLS[protocol].label : "?";
 }
 
 elm327_protocol_t elm327_protocol_from_id(const char *id)
@@ -190,7 +203,7 @@ bool elm327_select_protocol(elm327_link_t *link, elm327_protocol_t protocol, boo
 {
     char command[12];
     char raw[64] = {0};
-    if (!link || protocol > ELM327_PROTOCOL_USER2_CAN ||
+    if (!link || (unsigned)protocol > ELM327_PROTOCOL_USER2_CAN ||
         (force && protocol == ELM327_PROTOCOL_UNKNOWN)) {
         return false;
     }
@@ -218,8 +231,11 @@ bool elm327_read_voltage(elm327_link_t *link, double *volts)
         line += strspn(line, " ");
         char *end = NULL;
         double value = strtod(line, &end);
-        if (end != line && isdigit((unsigned char)*line) && (*end == 'V' || *end == 'v') &&
-            (end[1] == '\r' || end[1] == '\n' || end[1] == '\0' || end[1] == '>') &&
+        // Admite espacios alrededor de la V ("12.4 V", "12.4V "), como el catálogo.
+        const char *unit = end + strspn(end, " ");
+        const char *after = unit + 1 + strspn(unit + 1, " ");
+        if (end != line && isdigit((unsigned char)*line) && (*unit == 'V' || *unit == 'v') &&
+            (*after == '\r' || *after == '\n' || *after == '\0' || *after == '>') &&
             value >= 0.0 && value <= 40.0) {
             *volts = value;
             return true;
@@ -343,7 +359,7 @@ elm327_status_t elm327_parse_hex_response(const char *raw,
         }
 
         // Omitir "BUS INIT: ...OK" (ATSP3/4/5); "...ERROR" ya se detectó arriba.
-        if (len >= 8 && strncmp(line_start, "BUS INIT", 8) == 0) {
+        if (len >= 8 && starts_with_ci(line_start, "BUS INIT")) {
             continue;
         }
         if (len == 3 && count == 0 && multiframe_total < 0 && hex_value(line_start[0]) >= 0 &&

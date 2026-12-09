@@ -60,8 +60,11 @@ static void handle_line(const char *text)
         connect_answered = true;
         rx_head = rx_tail = 0;
     } else if (text[0] == 'R' && text[1] == ' ') {
-        if (rx_head == rx_tail) {
-            rx_head = rx_tail = 0;
+        // Mueve lo pendiente al inicio: el búfer entero queda libre para lo nuevo.
+        if (rx_head > 0) {
+            memmove(rx, rx + rx_head, rx_tail - rx_head);
+            rx_tail -= rx_head;
+            rx_head = 0;
         }
         for (const char *p = text + 2; p[0] && p[1]; p += 2) {
             int hi = hex_value(p[0]);
@@ -229,7 +232,8 @@ static void update_status(bool emitted)
         const telemetry_sample_t &sample = client.last_sample;
         status.obd_reading = true;
         status.obd_pulse = !status.obd_pulse;
-        status.alert = alerts_evaluate(sample.rpm, sample.coolant_c,
+        // Vehículo real: el umbral de demostración (85 °C) sonaría con el motor caliente.
+        status.alert = alerts_evaluate(nullptr, sample.rpm, sample.coolant_c,
                                        client.dtc.stored.count > 0 ? client.dtc.stored.codes[0]
                                                                    : nullptr);
         hal_audio::update_alert(status.alert.active, status.audio_muted);

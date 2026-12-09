@@ -18,6 +18,7 @@ typedef struct {
     double coolant_c;
     double voltage_v;
     bool has_voltage; // false: ATRV responde "?"
+    bool bus_error;   // true: las solicitudes OBD responden "BUS ERROR" (ATRV sigue)
     unsigned bus_requests; // solicitudes OBD (las que ve el vehículo)
     unsigned resets;       // ATZ recibidos
     unsigned voltage_reads;

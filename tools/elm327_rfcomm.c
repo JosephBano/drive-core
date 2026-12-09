@@ -4,6 +4,7 @@
 #include "obd_client.h"
 #include "protocol_memory.h"
 
+#include <ctype.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <poll.h>
@@ -160,7 +161,8 @@ static void rfcomm_close(rfcomm_ctx_t *ctx)
 static void drain_pending(int fd)
 {
     char scratch[128];
-    for (;;) {
+    // Acotado: un adaptador que no para de enviar no bloquea el lazo.
+    for (unsigned i = 0; i < 64; ++i) {
         ssize_t n = recv(fd, scratch, sizeof scratch, MSG_DONTWAIT);
         if (n <= 0) {
             break;
@@ -260,7 +262,14 @@ static bool rfcomm_exchange(void *context, const char *command, char *response, 
             return false;
         }
 
-        total += (size_t)n;
+        // Algunos clones envían NUL antes del prompt: se descartan para que strchr vea el '>'.
+        size_t kept = total;
+        for (size_t i = total; i < total + (size_t)n; ++i) {
+            if (response[i] != '\0') {
+                response[kept++] = response[i];
+            }
+        }
+        total = kept;
         response[total] = '\0';
         if (strchr(response, '>') != NULL) {
             if (ctx->verbose) {
@@ -290,10 +299,13 @@ static bool parse_uint_arg(const char *arg, unsigned long *out)
     if (!arg || arg[0] == '\0') {
         return false;
     }
+    if (!isdigit((unsigned char)arg[0])) {
+        return false; // strtoul aceptaría "-1" como un número enorme
+    }
     char *end = NULL;
     errno = 0;
     unsigned long val = strtoul(arg, &end, 10);
-    if (errno != 0 || end == arg || *end != '\0') {
+    if (errno != 0 || end == arg || *end != '\0' || val > UINT32_MAX) {
         return false;
     }
     *out = val;

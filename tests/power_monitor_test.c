@@ -366,6 +366,19 @@ static void check_review_edges(void)
     assert(power_monitor_update(&m, NULL, t += config.confirm_ms) == POWER_SUSPECT_OFF);
 }
 
+// Avanza de segundo en segundo hasta el siguiente ATRV de reposo (como mucho el tope).
+static void next_voltage_probe(power_monitor_t *m, uint32_t *t)
+{
+    for (uint32_t end = *t + m->config.voltage_probe_max_ms; *t <= end; *t += 1000) {
+        power_action_t action = power_monitor_next(m, *t);
+        if (action == POWER_ACTION_PROBE_VOLTAGE) {
+            return;
+        }
+        assert(action == POWER_ACTION_WAIT);
+    }
+    assert(!"sin ATRV antes del tope");
+}
+
 // Corte del enlace con el motor en marcha (Aveo, 2026-12-09): el adaptador se desconecta
 // más de N s, el monitor duerme y, al volver, el alternador sigue en 12,5 V. Sin subida de
 // voltaje, solo una consulta de RPM puede despertarlo.
@@ -385,16 +398,15 @@ static void check_link_outage(void)
         power_monitor_update(&m, SILENT(0), t);
         assert(t < 60000);
     }
-    // En reposo los ATRV siguen sin respuesta: no hay comprobación todavía.
+    // En reposo los ATRV siguen sin respuesta (cada vez más espaciados): no hay
+    // comprobación todavía.
     for (unsigned i = 0; i < 3; ++i) {
-        t += config.voltage_probe_ms;
-        assert(power_monitor_next(&m, t) == POWER_ACTION_PROBE_VOLTAGE);
+        next_voltage_probe(&m, &t);
         power_monitor_update(&m, &(power_input_t){.voltage_tried = true}, t);
         assert(power_monitor_next(&m, t) == POWER_ACTION_WAIT);
     }
     // Vuelve el adaptador: 12,5 V no despierta, pero pide una sola consulta de RPM.
-    t += config.voltage_probe_ms;
-    assert(power_monitor_next(&m, t) == POWER_ACTION_PROBE_VOLTAGE);
+    next_voltage_probe(&m, &t);
     power_monitor_update(&m, &(power_input_t){.voltage_tried = true, .has_voltage = true,
                                               .voltage_v = 12.5}, t);
     assert(m.state == POWER_SLEEP);
@@ -480,6 +492,47 @@ static void check_link_outage(void)
     }
 }
 
+// En reposo con el adaptador ausente, el ATRV se espacia (10, 10, 20, 30, 30 s): cada
+// intento abre la conexión. Al volver el voltaje recupera el periodo normal.
+static void check_voltage_probe_backoff(void)
+{
+    power_config_t config = POWER_CONFIG_DEFAULT;
+    config.obd_probe_ms = 0;
+    power_monitor_t m;
+    assert(power_monitor_init(&m, &config));
+    uint32_t t = sleep_at(&m, 12.4);
+    const power_input_t missing = {.voltage_tried = true};
+    const uint32_t waits[] = {10000, 10000, 20000, 30000, 30000};
+    for (unsigned i = 0; i < sizeof waits / sizeof waits[0]; ++i) {
+        assert(power_monitor_next(&m, t + waits[i] - 1) == POWER_ACTION_WAIT);
+        t += waits[i];
+        assert(power_monitor_next(&m, t) == POWER_ACTION_PROBE_VOLTAGE);
+        power_monitor_update(&m, &missing, t);
+    }
+    t += 30000;
+    assert(power_monitor_next(&m, t) == POWER_ACTION_PROBE_VOLTAGE);
+    power_monitor_update(&m, &(power_input_t){.voltage_tried = true, .has_voltage = true,
+                                              .voltage_v = 12.4}, t);
+    assert(power_monitor_next(&m, t) == POWER_ACTION_PROBE_OBD); // volvió tras un corte
+    power_monitor_update(&m, &(power_input_t){.obd_tried = true}, t);
+    assert(power_monitor_next(&m, t + config.voltage_probe_ms - 1) == POWER_ACTION_WAIT);
+    t += config.voltage_probe_ms;
+    assert(power_monitor_next(&m, t) == POWER_ACTION_PROBE_VOLTAGE);
+    // Un nuevo fallo tras recuperarse empieza otra vez desde el periodo normal.
+    power_monitor_update(&m, &missing, t);
+    assert(power_monitor_next(&m, t + config.voltage_probe_ms) == POWER_ACTION_PROBE_VOLTAGE);
+
+    // Sin tope (0) el periodo no cambia.
+    config.voltage_probe_max_ms = 0;
+    assert(power_monitor_init(&m, &config));
+    t = sleep_at(&m, 12.4);
+    for (unsigned i = 0; i < 4; ++i) {
+        t += config.voltage_probe_ms;
+        assert(power_monitor_next(&m, t) == POWER_ACTION_PROBE_VOLTAGE);
+        power_monitor_update(&m, &missing, t);
+    }
+}
+
 int main(void)
 {
     check_config();
@@ -493,6 +546,7 @@ int main(void)
     check_clock_wrap();
     check_review_edges();
     check_link_outage();
+    check_voltage_probe_backoff();
     assert(power_state_name(POWER_SLEEP)[0] != '\0');
     return 0;
 }

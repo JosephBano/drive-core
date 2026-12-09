@@ -1,5 +1,7 @@
 #include "elm327_stream.h"
 
+#include "elm327.h"
+
 #include <string.h>
 
 // Tope de bytes viejos a descartar: un adaptador que no para de enviar no bloquea el lazo.
@@ -15,8 +17,8 @@ bool elm327_stream_exchange(void *context, const char *command, char *response,
     }
     response[0] = '\0';
     size_t command_length = strlen(command);
-    // Un comando vacío o un CR suelto repite el anterior en el ELM327 (docs/seguridad.md).
-    if (command_length < 2 || command[0] == '\r' || !stream->connect(stream->context)) {
+    // Un comando vacío, un CR suelto o solo espacios repite el anterior (docs/seguridad.md).
+    if (!elm327_command_sendable(command) || !stream->connect(stream->context)) {
         return false;
     }
 

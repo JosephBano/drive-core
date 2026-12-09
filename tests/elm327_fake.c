@@ -75,6 +75,9 @@ bool elm327_fake_reply(elm327_fake_t *fake, const char *command, char *response,
     }
 
     ++fake->bus_requests;
+    if (fake->bus_error) {
+        return reply(response, capacity, "BUS ERROR");
+    }
     if (!fake->ecu_on) {
         return reply(response, capacity, "NO DATA");
     }

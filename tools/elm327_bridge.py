@@ -25,6 +25,26 @@ BAUD = {115200: termios.B115200, 230400: termios.B230400, 57600: termios.B57600}
 FAKE_VIN = "1DRVC0RE000000001"  # ficticio, igual que tests/elm327_fake.c
 
 
+def write_all(write, fileno, data, timeout=2.0):
+    """Escribe todo en un descriptor no bloqueante (os.write o socket.send). Las escrituras
+    parciales y BlockingIOError se reintentan hasta el plazo; luego TimeoutError."""
+    view = memoryview(data)
+    deadline = time.monotonic() + timeout
+    while view:
+        try:
+            view = view[write(view):]
+        except BlockingIOError:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError("escritura sin progreso") from None
+            select.select([], [fileno], [], remaining)
+
+
+def sendable(data):
+    """Como elm327_command_sendable: empieza por un carácter visible y lleva CR."""
+    return bool(data) and 0x21 <= data[0] <= 0x7E and b"\r" in data
+
+
 def open_serial(port, baud):
     fd = os.open(port, os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK)
     attrs = termios.tcgetattr(fd)
@@ -108,9 +128,9 @@ class RfcommAdapter:
 
     def send(self, data):
         try:
-            self.sock.sendall(data)
+            write_all(self.sock.send, self.sock.fileno(), data)
             return True
-        except OSError as error:
+        except (OSError, TimeoutError) as error:
             log(f"Enlace caído al enviar: {error}")
             self.close()
             return False
@@ -294,7 +314,7 @@ def main():
     start = time.monotonic()
 
     def to_board(text):
-        os.write(serial, text.encode() + b"\n")
+        write_all(lambda chunk: os.write(serial, chunk), serial, text.encode() + b"\n")
 
     def forward(data):
         if args.verbose:
@@ -327,6 +347,8 @@ def main():
             except BlockingIOError:
                 continue
             buffer += chunk
+            if len(buffer) > 64 * 1024 and b"\n" not in buffer:
+                buffer = b""  # ruido sin fin de línea: se descarta
             while b"\n" in buffer:
                 raw, buffer = buffer.split(b"\n", 1)
                 text = raw.decode("utf-8", "replace").rstrip("\r")
@@ -338,8 +360,8 @@ def main():
                     except ValueError:
                         log(f"Línea W inválida: {text!r}")
                         continue
-                    # Defensa: un comando vacío o un CR suelto repite el anterior.
-                    if len(data) < 2 or data[0:1] == b"\r":
+                    # Defensa: un comando vacío, un CR suelto o solo espacios repite el anterior.
+                    if not sendable(data):
                         log(f"Rechazado (comando vacío): {printable(data)}")
                         continue
                     if args.verbose:

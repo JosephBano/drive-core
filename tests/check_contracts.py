@@ -40,6 +40,14 @@ def validate_sqlite():
         """
         db.execute(sample)
         db.execute("INSERT INTO dtc_events (trip_id, sequence, code) VALUES ('trip', 0, 'P0133')")
+        # v2: battery_v es opcional (adaptadores sin ATRV); la muestra v1 queda sin voltaje.
+        db.execute("""
+            INSERT INTO telemetry_samples (trip_id, sequence, version, source, rpm, speed_kmh, coolant_c, battery_v)
+            VALUES ('trip', 1, 2, 'obd2', 805.5, 0, 90, 12.4)
+        """)
+        voltages = db.execute("SELECT battery_v FROM telemetry_samples ORDER BY sequence").fetchall()
+        if voltages != [(None,), (12.4,)]:
+            raise RuntimeError(f"SQLite no conserva battery_v (o su ausencia): {voltages}")
         try:
             db.execute(sample)
         except sqlite3.IntegrityError as error:

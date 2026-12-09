@@ -32,6 +32,7 @@ static void enter_sleep(power_monitor_t *monitor, uint32_t now_ms)
 {
     monitor->state = POWER_SLEEP;
     monitor->recheck_engine = false;
+    monitor->voltage_misses = 0;
     monitor->next_voltage_probe_ms = now_ms + monitor->config.voltage_probe_ms;
     monitor->next_obd_probe_ms = now_ms + monitor->config.obd_probe_ms;
     // La ventana empieza con el último voltaje antes del reposo.
@@ -89,7 +90,18 @@ power_action_t power_monitor_next(power_monitor_t *monitor, uint32_t now_ms)
     return POWER_ACTION_WAIT;
 }
 
-static power_state_t update_sleep(power_monitor_t *monitor, const power_input_t *in)
+// Periodo del ATRV de reposo tras `misses` lecturas seguidas sin respuesta.
+static uint32_t voltage_probe_wait(const power_config_t *c, unsigned misses)
+{
+    uint32_t wait = c->voltage_probe_ms;
+    for (unsigned i = 1; i < misses && wait < c->voltage_probe_max_ms; ++i) {
+        wait = wait > c->voltage_probe_max_ms / 2 ? c->voltage_probe_max_ms : wait * 2;
+    }
+    return wait;
+}
+
+static power_state_t update_sleep(power_monitor_t *monitor, const power_input_t *in,
+                                  uint32_t now_ms)
 {
     const power_config_t *c = &monitor->config;
     // Solo una lectura de voltaje informa si el adaptador lo da (no una lectura GNSS).
@@ -101,6 +113,12 @@ static power_state_t update_sleep(power_monitor_t *monitor, const power_input_t 
             monitor->recheck_engine = true;
         }
         monitor->voltage_seen = in->has_voltage;
+        if (in->has_voltage) {
+            monitor->voltage_misses = 0;
+        } else if (in->voltage_tried) {
+            ++monitor->voltage_misses;
+            monitor->next_voltage_probe_ms = now_ms + voltage_probe_wait(c, monitor->voltage_misses);
+        }
     }
 
     bool charging = in->has_voltage &&
@@ -122,7 +140,7 @@ power_state_t power_monitor_update(power_monitor_t *monitor, const power_input_t
     const power_config_t *c = &monitor->config;
 
     if (monitor->state == POWER_SLEEP) {
-        return input ? update_sleep(monitor, input) : POWER_SLEEP;
+        return input ? update_sleep(monitor, input, now_ms) : POWER_SLEEP;
     }
 
     if (input) {

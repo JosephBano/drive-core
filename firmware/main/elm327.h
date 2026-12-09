@@ -105,4 +105,9 @@ elm327_status_t elm327_parse_hex_response(const char *raw,
 // Verifica si una respuesta a un comando AT de configuración contiene "OK".
 bool elm327_is_ok_response(const char *raw);
 
+// Un comando que se puede enviar: empieza por un carácter visible (no vacío, ni un CR
+// suelto, ni solo espacios). Lo demás el ELM327 lo toma como línea vacía y repite el
+// último comando, que pudo enviar otra aplicación sin pasar por la política de servicios.
+bool elm327_command_sendable(const char *command);
+
 #endif

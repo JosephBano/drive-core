@@ -23,7 +23,9 @@
 // En REPOSO no hay muestras OBD. Se sondea el voltaje (ATRV lo mide el adaptador, sin
 // tráfico en el bus) y, solo si el adaptador no lo informa, el OBD muy espaciado. Si el
 // voltaje vuelve a leerse tras un corte del enlace, se hace una sola solicitud de RPM: el
-// motor pudo arrancar sin que se viera la subida de voltaje.
+// motor pudo arrancar sin que se viera la subida de voltaje. Mientras el ATRV no responde
+// (adaptador ausente o Bluetooth caído), su periodo se duplica hasta voltage_probe_max_ms:
+// cada intento abre la conexión, que puede bloquear varios segundos y gasta batería.
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -48,6 +50,8 @@ typedef struct {
     double wake_voltage_v;    // por encima: el alternador carga (motor en marcha)
     double wake_rise_v;       // o una subida así sobre el mínimo de las últimas lecturas
     uint32_t voltage_probe_ms; // periodo de ATRV en reposo
+    uint32_t voltage_probe_max_ms; // tope de ese periodo si el ATRV no responde; 0 = sin espera
+                                   // creciente
     uint32_t obd_probe_ms;    // periodo del sondeo OBD en reposo sin voltaje; 0 = sin sondeo
                               // periódico (la comprobación tras un corte se hace igual)
     double wake_speed_kmh;    // velocidad GNSS que despierta
@@ -56,7 +60,8 @@ typedef struct {
 #define POWER_CONFIG_DEFAULT                                                                  \
     {                                                                                         \
         .silent_samples = 5, .confirm_ms = 30000, .off_voltage_v = 13.0,                      \
-        .wake_voltage_v = 13.2, .wake_rise_v = 0.4, .voltage_probe_ms = 10000, .obd_probe_ms = 300000,            \
+        .wake_voltage_v = 13.2, .wake_rise_v = 0.4, .voltage_probe_ms = 10000,            \
+        .voltage_probe_max_ms = 30000, .obd_probe_ms = 300000,                                \
         .wake_speed_kmh = 10.0                                                                \
     }
 
@@ -83,6 +88,7 @@ typedef struct {
     bool off_confirmed;         // el indicio basta para dormir (M silencios o RPM = 0)
     bool voltage_seen;          // la última lectura de voltaje intentada tuvo respuesta
     bool recheck_engine;        // reposo: el voltaje volvió tras un corte, consultar RPM
+    unsigned voltage_misses;    // reposo: ATRV seguidos sin respuesta
     uint32_t next_voltage_probe_ms;
     uint32_t next_obd_probe_ms;
     double last_voltage_v;      // última lectura válida desde que despertó

@@ -198,6 +198,8 @@ static void check_stream(void)
     // Nunca un comando vacío ni un CR suelto.
     assert(!elm327_stream_exchange(&stream, "\r", response, sizeof response, 2000));
     assert(!elm327_stream_exchange(&stream, "", response, sizeof response, 2000));
+    assert(!elm327_stream_exchange(&stream, " \r", response, sizeof response, 2000));
+    assert(!elm327_stream_exchange(&stream, "\t\r", response, sizeof response, 2000));
     assert(s.writes == writes);
     assert(!fake.bare_cr_seen);
 
@@ -413,10 +415,89 @@ static void check_link_outage(void)
     uint32_t back = clock.now;
     while (client.power.state != POWER_ACTIVE) {
         clock.now += obd_client_step(&client, NULL);
-        assert(clock.now - back < 15000); // el siguiente ATRV (cada 10 s) y una consulta
+        // El siguiente ATRV (espaciado hasta 30 s mientras faltó el adaptador) y una consulta.
+        assert(clock.now - back < client.power.config.voltage_probe_max_ms + 5000);
     }
     run_for(&client, &clock, 5000);
     assert(cap.emitted > before);
+}
+
+// Un error de bus desconecta la sesión mientras ATRV sigue respondiendo; luego cae el
+// adaptador y el cliente entra en reposo sin poder conectar. Si el adaptador vuelve antes
+// del primer ATRV de reposo, con el motor en marcha y 12,5 V, debe despertar: los intentos
+// fallidos de conectar cuentan también como voltaje sin respuesta.
+static void check_outage_after_bus_error(void)
+{
+    vclock_t clock = {5000};
+    elm327_fake_t fake;
+    elm327_fake_init(&fake);
+    fake.voltage_v = 12.6;
+    fake_stream_t s;
+    elm327_stream_t stream;
+    stream_setup(&s, &stream, &clock, &fake);
+    capture_t cap;
+    memset(&cap, 0, sizeof cap);
+    static obd_client_t client;
+    const obd_client_config_t config = {1000, 60000, false};
+    const obd_clock_t vclock = {vclock_now, vclock_sleep, &clock};
+    const obd_client_io_t io = {cap_log, cap_emit, NULL, &cap};
+    assert(obd_client_init(&client, &config, elm327_stream_exchange, &stream, vclock, io, NULL));
+    run_for(&client, &clock, 5000);
+
+    fake.bus_error = true;
+    while (client.session.connected) {
+        clock.now += obd_client_step(&client, NULL);
+    }
+    fake.bus_error = false;
+    fake.adapter_on = false;
+    s.connected = false;
+    s.can_connect = false;
+    uint32_t lost = clock.now;
+    while (client.power.state != POWER_SLEEP) {
+        clock.now += obd_client_step(&client, NULL);
+        assert(clock.now - lost < 120000);
+    }
+
+    fake.adapter_on = true;
+    s.can_connect = true;
+    fake.voltage_v = 12.5;
+    uint32_t back = clock.now;
+    while (client.power.state != POWER_ACTIVE) {
+        clock.now += obd_client_step(&client, NULL);
+        assert(clock.now - back < 15000); // el primer ATRV de reposo y una consulta de RPM
+    }
+}
+
+// Un sondeo de RPM en reposo que no despierta deja la sesión suspendida: al despertar se
+// reinicia el adaptador (ATZ) como tras cualquier reposo.
+static void check_probe_keeps_suspended(void)
+{
+    vclock_t clock = {5000};
+    elm327_fake_t fake;
+    elm327_fake_init(&fake);
+    fake.has_voltage = false; // sin ATRV: el reposo sondea RPM
+    fake_stream_t s;
+    elm327_stream_t stream;
+    stream_setup(&s, &stream, &clock, &fake);
+    capture_t cap;
+    memset(&cap, 0, sizeof cap);
+    static obd_client_t client;
+    const obd_client_config_t config = {1000, 60000, false};
+    const obd_clock_t vclock = {vclock_now, vclock_sleep, &clock};
+    const obd_client_io_t io = {cap_log, cap_emit, NULL, &cap};
+    assert(obd_client_init(&client, &config, elm327_stream_exchange, &stream, vclock, io, NULL));
+    run_for(&client, &clock, 3000);
+    fake.rpm = 0.0;
+    uint32_t off = clock.now;
+    while (client.power.state != POWER_SLEEP) {
+        clock.now += obd_client_step(&client, NULL);
+        assert(clock.now - off < 120000);
+    }
+    unsigned requests = fake.bus_requests;
+    run_for(&client, &clock, client.power.config.obd_probe_ms + 1000);
+    assert(fake.bus_requests == requests + 1); // un solo sondeo de RPM
+    assert(client.power.state == POWER_SLEEP);
+    assert(!client.session.connected);
 }
 
 // Ctrl+C a mitad de una muestra: el limitador cancela la espera. No es un fallo del
@@ -487,6 +568,8 @@ int main(void)
     check_client();
     check_learned_protocol();
     check_link_outage();
+    check_outage_after_bus_error();
+    check_probe_keeps_suspended();
     check_cancelled_sample();
     check_hostile_adapter_name();
     puts("obd_client_test: OK");

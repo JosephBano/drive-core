@@ -153,7 +153,8 @@ void loop()
         fflush(stdout);
         hal_sd::append_sample(sample_line);
 
-        status.alert = alerts_evaluate(sample.rpm, sample.coolant_c,
+        static const alerts_config_t demo_alerts = ALERTS_CONFIG_DEMO;
+        status.alert = alerts_evaluate(&demo_alerts, sample.rpm, sample.coolant_c,
                                        dtc_state.stored.count > 0 ? dtc_state.stored.codes[0]
                                                                   : nullptr);
         hal_audio::update_alert(status.alert.active, status.audio_muted);
