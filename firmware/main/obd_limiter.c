@@ -58,10 +58,12 @@ size_t obd_limiter_request(void *context, uint8_t service, const uint8_t *data, 
         return 0;
     }
 
+    limiter->cancelled = false;
     uint32_t now = limiter->clock.now_ms(limiter->clock.context);
     for (uint32_t wait = obd_limiter_wait_ms(limiter, now); wait > 0;
          wait = obd_limiter_wait_ms(limiter, now)) {
         if (!limiter->clock.sleep_ms(limiter->clock.context, wait)) {
+            limiter->cancelled = true;
             return 0; // cancelado: no se consulta al vehículo
         }
         now = limiter->clock.now_ms(limiter->clock.context);

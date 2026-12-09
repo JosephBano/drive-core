@@ -51,6 +51,21 @@ conexión busca el protocolo (`ATSP0`); el detectado se guarda por VIN en `build
 y las siguientes conexiones lo prueban primero. Ese archivo contiene el VIN, que es dato personal:
 no lo compartas.
 
+### En un microcontrolador (puente de banco)
+
+Para probar el cliente del firmware en una placa real antes de tener el cliente Bluetooth del
+ESP32: la placa (ESP8266 o ESP32, por USB) corre `obd_client` y la PC solo reenvía los bytes
+al adaptador. Pantalla, buzzer y potenciómetro de silencio: pines en `firmware/arduino/hal_*.cpp`.
+
+```sh
+make bridge-upload                                  # BRIDGE_FQBN=esp8266:esp8266:nodemcuv2 PORT=/dev/ttyUSB0
+python3 tools/elm327_bridge.py --mac AA:BB:CC:DD:EE:FF
+python3 tools/elm327_bridge.py --fake --fake-off-after 30 --fake-on-after 120   # sin vehículo
+```
+
+Los registros (`build/host/bridge.log` y `bridge.jsonl`) contienen el VIN. Lo que se probó en
+cada sesión en el vehículo está en [`docs/bitacora/`](docs/bitacora/README.md).
+
 ## Simular un ESP32 en el navegador
 
 ```sh

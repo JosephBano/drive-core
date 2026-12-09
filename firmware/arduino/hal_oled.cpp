@@ -8,8 +8,14 @@ namespace hal_oled {
 static constexpr int OLED_WIDTH = 128;
 static constexpr int OLED_HEIGHT = 64;
 static constexpr uint8_t OLED_ADDR = 0x3C;
+#if defined(ESP8266)
+// Placa de pruebas (puente de banco): D2 / D1 de la NodeMCU.
+static constexpr int OLED_SDA_PIN = 4;
+static constexpr int OLED_SCL_PIN = 5;
+#else
 static constexpr int OLED_SDA_PIN = 21;
 static constexpr int OLED_SCL_PIN = 22;
+#endif
 
 static Adafruit_SSD1306 display(OLED_WIDTH, OLED_HEIGHT, &Wire, -1);
 static bool oled_ready = false;

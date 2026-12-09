@@ -33,6 +33,7 @@ typedef struct {
     uint32_t starts[OBD_LIMITER_MAX_RATE]; // inicios recientes (anillo)
     size_t start_count;
     size_t next_start;
+    bool cancelled; // la última solicitud no se envió porque se canceló la espera
 } obd_limiter_t;
 
 // max_per_second no puede superar OBD_LIMITER_MAX_RATE.

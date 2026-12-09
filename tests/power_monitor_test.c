@@ -366,6 +366,120 @@ static void check_review_edges(void)
     assert(power_monitor_update(&m, NULL, t += config.confirm_ms) == POWER_SUSPECT_OFF);
 }
 
+// Corte del enlace con el motor en marcha (Aveo, 2026-12-09): el adaptador se desconecta
+// más de N s, el monitor duerme y, al volver, el alternador sigue en 12,5 V. Sin subida de
+// voltaje, solo una consulta de RPM puede despertarlo.
+static void check_link_outage(void)
+{
+    power_monitor_t m;
+    power_monitor_init(&m, &config);
+    uint32_t t = 0;
+    for (; t < 10000; t += 1000) {
+        power_monitor_update(&m, &(power_input_t){.obd_ok = true, .rpm = 800.0,
+                                                  .voltage_tried = true, .has_voltage = true,
+                                                  .voltage_v = 12.6}, t);
+    }
+    // Enlace caído: ni OBD ni voltaje.
+    for (; m.state != POWER_SLEEP; t += 1000) {
+        assert(power_monitor_next(&m, t) == POWER_ACTION_SAMPLE);
+        power_monitor_update(&m, SILENT(0), t);
+        assert(t < 60000);
+    }
+    // En reposo los ATRV siguen sin respuesta: no hay comprobación todavía.
+    for (unsigned i = 0; i < 3; ++i) {
+        t += config.voltage_probe_ms;
+        assert(power_monitor_next(&m, t) == POWER_ACTION_PROBE_VOLTAGE);
+        power_monitor_update(&m, &(power_input_t){.voltage_tried = true}, t);
+        assert(power_monitor_next(&m, t) == POWER_ACTION_WAIT);
+    }
+    // Vuelve el adaptador: 12,5 V no despierta, pero pide una sola consulta de RPM.
+    t += config.voltage_probe_ms;
+    assert(power_monitor_next(&m, t) == POWER_ACTION_PROBE_VOLTAGE);
+    power_monitor_update(&m, &(power_input_t){.voltage_tried = true, .has_voltage = true,
+                                              .voltage_v = 12.5}, t);
+    assert(m.state == POWER_SLEEP);
+    assert(power_monitor_next(&m, t) == POWER_ACTION_PROBE_OBD);
+    assert(power_monitor_next(&m, t) == POWER_ACTION_WAIT); // una sola vez
+
+    // Si el motor gira, despierta.
+    power_monitor_t running_case = m;
+    power_monitor_update(&running_case, &(power_input_t){.obd_tried = true, .obd_ok = true,
+                                                         .rpm = 800.0}, t);
+    assert(running_case.state == POWER_ACTIVE);
+
+    // Si no responde (llave quitada), sigue en reposo y no insiste mientras haya voltaje.
+    power_monitor_update(&m, &(power_input_t){.obd_tried = true}, t);
+    assert(m.state == POWER_SLEEP);
+    for (uint32_t end = t + 900000; t < end; t += 1000) {
+        power_action_t action = power_monitor_next(&m, t);
+        assert(action != POWER_ACTION_PROBE_OBD);
+        if (action == POWER_ACTION_PROBE_VOLTAGE) {
+            power_monitor_update(&m, &(power_input_t){.voltage_tried = true, .has_voltage = true,
+                                                      .voltage_v = 12.4}, t);
+        }
+    }
+    assert(m.state == POWER_SLEEP);
+
+    // Con el voltaje siempre disponible (llave quitada, adaptador encendido) no hay
+    // comprobación: es el caso del 2026-12-07.
+    power_monitor_t key_off;
+    power_monitor_init(&key_off, &config);
+    t = 0;
+    power_monitor_update(&key_off, &(power_input_t){.obd_ok = true, .rpm = 800.0,
+                                                    .voltage_tried = true, .has_voltage = true,
+                                                    .voltage_v = 12.6}, t);
+    for (t = 1000; key_off.state != POWER_SLEEP; t += 1000) {
+        power_monitor_update(&key_off, SILENT(11.8), t);
+    }
+    for (uint32_t end = t + 900000; t < end; t += 1000) {
+        power_action_t action = power_monitor_next(&key_off, t);
+        assert(action != POWER_ACTION_PROBE_OBD);
+        if (action == POWER_ACTION_PROBE_VOLTAGE) {
+            power_monitor_update(&key_off, &(power_input_t){.voltage_tried = true,
+                                                            .has_voltage = true,
+                                                            .voltage_v = 11.8}, t);
+        }
+    }
+
+    // Sin sondeo periódico (obd_probe_ms = 0) la comprobación tras un corte se hace igual.
+    power_config_t no_probe = config;
+    no_probe.obd_probe_ms = 0;
+    power_monitor_t q;
+    power_monitor_init(&q, &no_probe);
+    for (t = 0; q.state != POWER_SLEEP; t += 1000) {
+        power_monitor_update(&q, SILENT(0), t);
+    }
+    t += no_probe.voltage_probe_ms;
+    assert(power_monitor_next(&q, t) == POWER_ACTION_PROBE_VOLTAGE);
+    power_monitor_update(&q, &(power_input_t){.voltage_tried = true, .has_voltage = true,
+                                              .voltage_v = 12.5}, t);
+    assert(power_monitor_next(&q, t) == POWER_ACTION_PROBE_OBD);
+
+    // El voltaje vuelve ya de carga (13,8 V): despierta en esa misma lectura. La consulta
+    // pendiente no debe quedar para el siguiente reposo.
+    power_monitor_t w;
+    power_monitor_init(&w, &config);
+    for (t = 0; w.state != POWER_SLEEP; t += 1000) {
+        power_monitor_update(&w, SILENT(0), t);
+    }
+    t += config.voltage_probe_ms;
+    assert(power_monitor_next(&w, t) == POWER_ACTION_PROBE_VOLTAGE);
+    power_monitor_update(&w, &(power_input_t){.voltage_tried = true, .has_voltage = true,
+                                              .voltage_v = 13.8}, t);
+    assert(w.state == POWER_ACTIVE);
+    for (t += 1000; w.state != POWER_SLEEP; t += 1000) {
+        power_monitor_update(&w, SILENT(11.8), t);
+    }
+    for (uint32_t end = t + 60000; t < end; t += 1000) {
+        power_action_t action = power_monitor_next(&w, t);
+        assert(action != POWER_ACTION_PROBE_OBD);
+        if (action == POWER_ACTION_PROBE_VOLTAGE) {
+            power_monitor_update(&w, &(power_input_t){.voltage_tried = true, .has_voltage = true,
+                                                      .voltage_v = 11.8}, t);
+        }
+    }
+}
+
 int main(void)
 {
     check_config();
@@ -378,6 +492,7 @@ int main(void)
     check_gnss_wake();
     check_clock_wrap();
     check_review_edges();
+    check_link_outage();
     assert(power_state_name(POWER_SLEEP)[0] != '\0');
     return 0;
 }

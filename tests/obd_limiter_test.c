@@ -180,9 +180,15 @@ static void check_cancelled(void)
     const uint8_t pid = 0x0C;
     assert(obd_limiter_request(&limiter, 0x01, &pid, 1, response, sizeof response) > 0);
     assert(vehicle.calls == 1);
+    assert(!limiter.cancelled);
     // La siguiente debe esperar 60 ms; la espera se cancela y vuelve sin consultar.
     assert(obd_limiter_request(&limiter, 0x01, &pid, 1, response, sizeof response) == 0);
     assert(vehicle.calls == 1);
+    assert(limiter.cancelled);
+    // Pasado el intervalo no hay espera: se envía y la marca se limpia.
+    clock.now += 100;
+    assert(obd_limiter_request(&limiter, 0x01, &pid, 1, response, sizeof response) > 0);
+    assert(!limiter.cancelled);
 }
 
 int main(void)

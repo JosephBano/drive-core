@@ -21,7 +21,9 @@
 // ~1 V en 20 s; la recuperación de la batería es mucho más lenta).
 //
 // En REPOSO no hay muestras OBD. Se sondea el voltaje (ATRV lo mide el adaptador, sin
-// tráfico en el bus) y, solo si el adaptador no lo informa, el OBD muy espaciado.
+// tráfico en el bus) y, solo si el adaptador no lo informa, el OBD muy espaciado. Si el
+// voltaje vuelve a leerse tras un corte del enlace, se hace una sola solicitud de RPM: el
+// motor pudo arrancar sin que se viera la subida de voltaje.
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -35,7 +37,7 @@ typedef enum {
 typedef enum {
     POWER_ACTION_SAMPLE,        // tomar una muestra OBD normal
     POWER_ACTION_PROBE_VOLTAGE, // reposo: leer ATRV
-    POWER_ACTION_PROBE_OBD,     // reposo sin voltaje: una solicitud OBD (RPM)
+    POWER_ACTION_PROBE_OBD,     // reposo: una solicitud OBD (RPM), sin voltaje o tras un corte
     POWER_ACTION_WAIT,          // reposo: nada que hacer ahora
 } power_action_t;
 
@@ -46,7 +48,8 @@ typedef struct {
     double wake_voltage_v;    // por encima: el alternador carga (motor en marcha)
     double wake_rise_v;       // o una subida así sobre el mínimo de las últimas lecturas
     uint32_t voltage_probe_ms; // periodo de ATRV en reposo
-    uint32_t obd_probe_ms;    // periodo del sondeo OBD en reposo sin voltaje; 0 = nunca
+    uint32_t obd_probe_ms;    // periodo del sondeo OBD en reposo sin voltaje; 0 = sin sondeo
+                              // periódico (la comprobación tras un corte se hace igual)
     double wake_speed_kmh;    // velocidad GNSS que despierta
 } power_config_t;
 
@@ -79,6 +82,7 @@ typedef struct {
     uint32_t suspect_since_ms;
     bool off_confirmed;         // el indicio basta para dormir (M silencios o RPM = 0)
     bool voltage_seen;          // la última lectura de voltaje intentada tuvo respuesta
+    bool recheck_engine;        // reposo: el voltaje volvió tras un corte, consultar RPM
     uint32_t next_voltage_probe_ms;
     uint32_t next_obd_probe_ms;
     double last_voltage_v;      // última lectura válida desde que despertó

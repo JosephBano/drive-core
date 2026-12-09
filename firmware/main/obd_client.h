@@ -1,0 +1,73 @@
+#ifndef DRIVECORE_OBD_CLIENT_H
+#define DRIVECORE_OBD_CLIENT_H
+
+// Cliente OBD-II por un adaptador ELM327: el mismo ciclo en la herramienta de Linux
+// (RFCOMM), el puente de banco y el firmware. Une la sesión con reconexión, el limitador,
+// la política de servicios, la lectura de DTC y el reposo con motor apagado.
+//
+// Cada llamada a obd_client_step hace lo que pide el monitor de reposo (muestra, sondeo o
+// nada) y devuelve cuánto esperar hasta la siguiente. El cliente guarda punteros a sus
+// propios campos: no se copia ni se mueve después de obd_client_init.
+
+#include "dtc_monitor.h"
+#include "elm327.h"
+#include "elm327_session.h"
+#include "obd_limiter.h"
+#include "power_monitor.h"
+#include "protocol_memory.h"
+#include "telemetry.h"
+
+#include <stdbool.h>
+#include <stdint.h>
+
+#define OBD_CLIENT_DTC_RETRY_MS 5000
+// Espera entre ciclos en reposo o sin conexión (el monitor decide si hay algo que hacer).
+#define OBD_CLIENT_IDLE_MS 200
+
+typedef struct {
+    // Una línea de registro, sin salto de línea. Obligatorio.
+    void (*log)(void *context, const char *text);
+    // Una línea telemetry-v2, sin salto de línea. Obligatorio.
+    void (*emit)(void *context, const char *json);
+    // Opcional: el protocolo aprendido cambió (la memoria contiene el VIN: dato personal).
+    void (*save_protocols)(void *context, const protocol_memory_t *memory);
+    void *context;
+} obd_client_io_t;
+
+typedef struct {
+    uint32_t sample_interval_ms;
+    uint32_t dtc_interval_ms;
+    bool verbose; // registra también los sondeos de reposo
+} obd_client_config_t;
+
+typedef struct {
+    obd_client_config_t config;
+    obd_client_io_t io;
+    obd_clock_t clock;
+    elm327_link_t link;
+    elm327_session_t session;
+    obd_limiter_t limiter;
+    obd_transport_t transport; // limitado: todo lo que va al vehículo pasa por aquí
+    dtc_monitor_t dtc;
+    power_monitor_t power;
+    power_state_t power_state; // último estado registrado
+    protocol_memory_t memory;
+    unsigned sequence; // muestras emitidas
+    telemetry_sample_t last_sample; // la última emitida (para la pantalla y las alertas)
+    unsigned logged_failures;
+    uint32_t connected_at_ms;
+    char line[512]; // fuera de la pila: en el ESP8266 el lazo tiene 4 KB
+} obd_client_t;
+
+// memory puede ser NULL (sin protocolos aprendidos). Devuelve false si falta algo.
+bool obd_client_init(obd_client_t *client, const obd_client_config_t *config,
+                     bool (*exchange)(void *context, const char *command, char *response,
+                                      size_t capacity, uint32_t timeout_ms),
+                     void *exchange_context, obd_clock_t clock, obd_client_io_t io,
+                     const protocol_memory_t *memory);
+
+// Un ciclo. Devuelve los ms que conviene esperar antes del siguiente. *emitted (opcional)
+// indica si salió una línea de telemetría.
+uint32_t obd_client_step(obd_client_t *client, bool *emitted);
+
+#endif

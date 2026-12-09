@@ -1,0 +1,467 @@
+// Pruebas del cliente OBD y del intercambio por flujo de bytes, contra un ELM327 simulado:
+// el mismo camino que el puente de banco (ESP8266) y el firmware del ESP32.
+
+#include "elm327_fake.h"
+#include "elm327_stream.h"
+#include "obd_client.h"
+
+#include <assert.h>
+#include <stdio.h>
+#include <string.h>
+
+// ---- Reloj virtual ----
+
+typedef struct {
+    uint32_t now;
+} vclock_t;
+
+static uint32_t vclock_now(void *context)
+{
+    return ((vclock_t *)context)->now;
+}
+
+static bool vclock_sleep(void *context, uint32_t ms)
+{
+    ((vclock_t *)context)->now += ms;
+    return true;
+}
+
+// ---- Flujo simulado: el adaptador contesta con latencia, byte a byte ----
+
+#define QUEUE_CAP 1024
+
+typedef struct {
+    vclock_t *clock;
+    elm327_fake_t *fake;
+    bool connected;
+    bool can_connect;
+    unsigned connects;
+    unsigned writes;
+    char queue[QUEUE_CAP];
+    size_t head;
+    size_t tail;
+    uint32_t ready_at;    // la respuesta empieza a llegar a esta hora
+    uint32_t latency_ms;  // demora de cada respuesta
+    bool lose_after_half; // el enlace se cae a mitad de la siguiente respuesta
+    size_t lose_at;
+    bool nul_before_prompt; // la siguiente respuesta trae un NUL antes del '>'
+} fake_stream_t;
+
+static void push(fake_stream_t *s, const char *text)
+{
+    for (const char *c = text; *c; ++c) {
+        assert(s->tail < QUEUE_CAP);
+        s->queue[s->tail++] = *c;
+    }
+}
+
+static bool fs_connect(void *context)
+{
+    fake_stream_t *s = context;
+    if (!s->connected && s->can_connect) {
+        ++s->connects;
+        s->connected = true;
+    }
+    return s->connected;
+}
+
+static bool fs_write(void *context, const uint8_t *data, size_t length)
+{
+    fake_stream_t *s = context;
+    if (!s->connected) {
+        return false;
+    }
+    ++s->writes;
+    char command[64];
+    assert(length < sizeof command);
+    memcpy(command, data, length);
+    command[length] = '\0';
+    char response[512];
+    if (elm327_fake_reply(s->fake, command, response, sizeof response)) {
+        if (s->lose_after_half) {
+            s->lose_at = s->tail + strlen(response) / 2;
+        }
+        if (s->nul_before_prompt) {
+            s->nul_before_prompt = false;
+            response[strlen(response) - 1] = '\0';
+            push(s, response);
+            assert(s->tail < QUEUE_CAP);
+            s->queue[s->tail++] = '\0';
+            push(s, ">");
+        } else {
+            push(s, response);
+        }
+        s->ready_at = s->clock->now + s->latency_ms;
+    }
+    return true;
+}
+
+static int fs_read(void *context, uint32_t timeout_ms)
+{
+    fake_stream_t *s = context;
+    if (!s->connected) {
+        return ELM327_STREAM_LOST;
+    }
+    if (s->lose_after_half && s->head == s->lose_at && s->head < s->tail) {
+        s->connected = false;
+        s->lose_after_half = false;
+        s->head = s->tail = 0;
+        return ELM327_STREAM_LOST;
+    }
+    if (s->head < s->tail) {
+        if ((int32_t)(s->ready_at - s->clock->now) > 0) {
+            uint32_t wait = s->ready_at - s->clock->now;
+            if (wait > timeout_ms) {
+                s->clock->now += timeout_ms;
+                return ELM327_STREAM_TIMEOUT;
+            }
+            s->clock->now += wait;
+        }
+        unsigned char byte = (unsigned char)s->queue[s->head++];
+        if (s->head == s->tail) {
+            s->head = s->tail = 0;
+        }
+        return byte;
+    }
+    s->clock->now += timeout_ms;
+    return ELM327_STREAM_TIMEOUT;
+}
+
+static uint32_t fs_now(void *context)
+{
+    return ((fake_stream_t *)context)->clock->now;
+}
+
+static void stream_setup(fake_stream_t *s, elm327_stream_t *stream, vclock_t *clock,
+                         elm327_fake_t *fake)
+{
+    memset(s, 0, sizeof *s);
+    s->clock = clock;
+    s->fake = fake;
+    s->can_connect = true;
+    s->latency_ms = 40;
+    *stream = (elm327_stream_t){fs_connect, fs_write, fs_read, fs_now, s};
+}
+
+static void check_stream(void)
+{
+    vclock_t clock = {1000};
+    elm327_fake_t fake;
+    elm327_fake_init(&fake);
+    fake_stream_t s;
+    elm327_stream_t stream;
+    stream_setup(&s, &stream, &clock, &fake);
+    char response[64];
+
+    // Respuesta completa hasta el prompt.
+    assert(elm327_stream_exchange(&stream, "ATRV\r", response, sizeof response, 2000));
+    assert(strcmp(response, "13.8V\r\r>") == 0);
+    assert(s.connects == 1);
+
+    // Restos de una respuesta tardía: se descartan antes de enviar.
+    push(&s, "410C1AF8\r\r>");
+    assert(elm327_stream_exchange(&stream, "ATRV\r", response, sizeof response, 2000));
+    assert(strcmp(response, "13.8V\r\r>") == 0);
+
+    // NUL antes del prompt (algunos clones): se ignora.
+    s.nul_before_prompt = true;
+    fake.voltage_v = 12.4;
+    s.latency_ms = 0;
+    assert(elm327_stream_exchange(&stream, "ATRV\r", response, sizeof response, 2000));
+    assert(strcmp(response, "12.4V\r\r>") == 0);
+
+    // El adaptador no contesta: tiempo agotado, sin pasarse del plazo.
+    fake.adapter_on = false;
+    uint32_t before = clock.now;
+    assert(!elm327_stream_exchange(&stream, "ATRV\r", response, sizeof response, 2000));
+    assert(clock.now - before >= 2000 && clock.now - before < 2100);
+    fake.adapter_on = true;
+
+    // Respuesta más larga que el buffer.
+    assert(!elm327_stream_exchange(&stream, "0902\r", response, 16, 5000));
+
+    // El enlace se cae a mitad de la respuesta; el siguiente intercambio reconecta.
+    s.lose_after_half = true;
+    assert(!elm327_stream_exchange(&stream, "ATRV\r", response, sizeof response, 2000));
+    assert(!s.connected);
+    assert(elm327_stream_exchange(&stream, "ATRV\r", response, sizeof response, 2000));
+    assert(s.connects == 2);
+
+    // Sin conexión posible: no escribe nada.
+    s.connected = false;
+    s.can_connect = false;
+    unsigned writes = s.writes;
+    assert(!elm327_stream_exchange(&stream, "ATRV\r", response, sizeof response, 2000));
+    assert(s.writes == writes);
+    s.can_connect = true;
+
+    // Nunca un comando vacío ni un CR suelto.
+    assert(!elm327_stream_exchange(&stream, "\r", response, sizeof response, 2000));
+    assert(!elm327_stream_exchange(&stream, "", response, sizeof response, 2000));
+    assert(s.writes == writes);
+    assert(!fake.bare_cr_seen);
+
+    // Argumentos inválidos.
+    assert(!elm327_stream_exchange(NULL, "ATRV\r", response, sizeof response, 2000));
+    assert(!elm327_stream_exchange(&stream, "ATRV\r", response, 1, 2000));
+}
+
+// ---- Cliente ----
+
+typedef struct {
+    char logs[64][160];
+    unsigned log_count;
+    char last_json[512];
+    unsigned emitted;
+    unsigned saves;
+    char saved[256];
+} capture_t;
+
+static void cap_log(void *context, const char *text)
+{
+    capture_t *c = context;
+    snprintf(c->logs[c->log_count % 64], sizeof c->logs[0], "%s", text);
+    ++c->log_count;
+}
+
+static void cap_emit(void *context, const char *json)
+{
+    capture_t *c = context;
+    snprintf(c->last_json, sizeof c->last_json, "%s", json);
+    ++c->emitted;
+}
+
+static void cap_save(void *context, const protocol_memory_t *memory)
+{
+    capture_t *c = context;
+    ++c->saves;
+    protocol_memory_format(memory, c->saved, sizeof c->saved);
+}
+
+static bool logged(const capture_t *c, const char *needle)
+{
+    unsigned first = c->log_count > 64 ? c->log_count - 64 : 0;
+    for (unsigned i = first; i < c->log_count; ++i) {
+        if (strstr(c->logs[i % 64], needle)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static void run_for(obd_client_t *client, vclock_t *clock, uint32_t ms)
+{
+    uint32_t end = clock->now + ms;
+    while ((int32_t)(end - clock->now) > 0) {
+        uint32_t wait = obd_client_step(client, NULL);
+        clock->now += wait;
+    }
+}
+
+static void check_client(void)
+{
+    vclock_t clock = {5000};
+    elm327_fake_t fake;
+    elm327_fake_init(&fake);
+    fake_stream_t s;
+    elm327_stream_t stream;
+    stream_setup(&s, &stream, &clock, &fake);
+    capture_t cap;
+    memset(&cap, 0, sizeof cap);
+
+    static obd_client_t client;
+    const obd_client_config_t config = {1000, 60000, false};
+    const obd_clock_t vclock = {vclock_now, vclock_sleep, &clock};
+    const obd_client_io_t io = {cap_log, cap_emit, cap_save, &cap};
+    assert(!obd_client_init(&client, &config, NULL, &stream, vclock, io, NULL));
+    assert(obd_client_init(&client, &config, elm327_stream_exchange, &stream, vclock, io, NULL));
+
+    // Motor en marcha: conecta, identifica, lee DTC y emite telemetry-v2.
+    bool emitted = false;
+    clock.now += obd_client_step(&client, &emitted);
+    assert(emitted && cap.emitted == 1);
+    assert(fake.resets == 1);
+    assert(logged(&cap, "Adaptador: ELM327 v1.5"));
+    assert(logged(&cap, "Protocolo: iso14230-4-kwp-fast (KWPF)"));
+    assert(logged(&cap, "VIN:       " ELM327_FAKE_VIN));
+    assert(logged(&cap, "DTC almacenados (03)  ninguno"));
+    assert(cap.saves == 1);
+    assert(strcmp(cap.saved, ELM327_FAKE_VIN " iso14230-4-kwp-fast\n") == 0);
+    assert(strstr(cap.last_json, "\"source\":\"obd2\""));
+    assert(strstr(cap.last_json, "\"rpm\":800"));
+    assert(strstr(cap.last_json, "\"battery_v\":13.8"));
+    assert(client.last_sample.rpm == 800.0 && client.last_sample.has_battery_v);
+    assert(client.last_sample.battery_v > 13.79 && client.last_sample.battery_v < 13.81);
+
+    run_for(&client, &clock, 10000);
+    assert(cap.emitted >= 9 && cap.emitted <= 11);
+    assert(cap.saves == 1); // el protocolo no cambió
+    assert(client.power.state == POWER_ACTIVE);
+
+    // Llave quitada: el bus calla y la batería queda en reposo. Duerme en ~30 s.
+    fake.ecu_on = false;
+    fake.voltage_v = 12.2;
+    uint32_t key_off = clock.now;
+    while (client.power.state != POWER_SLEEP) {
+        clock.now += obd_client_step(&client, NULL);
+        assert(clock.now - key_off < 60000);
+    }
+    assert(logged(&cap, "Estado: sospecha de apagado -> reposo"));
+    assert(!client.session.connected);
+
+    // En reposo no hay solicitudes al bus, solo ATRV.
+    unsigned bus = fake.bus_requests;
+    unsigned reads = fake.voltage_reads;
+    run_for(&client, &clock, 600000);
+    assert(fake.bus_requests == bus);
+    assert(fake.voltage_reads - reads >= 55 && fake.voltage_reads - reads <= 61);
+    assert(client.power.state == POWER_SLEEP);
+
+    // Arranque: el voltaje sube, despierta, reinicia el adaptador y vuelve a emitir.
+    fake.ecu_on = true;
+    fake.voltage_v = 13.8;
+    unsigned resets = fake.resets;
+    unsigned before = cap.emitted;
+    run_for(&client, &clock, 15000);
+    assert(client.power.state == POWER_ACTIVE);
+    assert(logged(&cap, "Estado: reposo -> activo"));
+    assert(fake.resets == resets + 1);
+    assert(cap.emitted > before);
+
+    // Adaptador apagado: reintentos con espera creciente, sin emitir.
+    fake.adapter_on = false;
+    before = cap.emitted;
+    run_for(&client, &clock, 20000);
+    assert(cap.emitted == before);
+    assert(logged(&cap, "Adaptador sin respuesta; reintento en"));
+    assert(client.session.failures >= 2);
+
+    // Vuelve: reconecta y emite.
+    fake.adapter_on = true;
+    run_for(&client, &clock, 70000);
+    assert(cap.emitted > before);
+    assert(client.session.connected);
+    assert(!fake.bare_cr_seen);
+}
+
+// Protocolo aprendido: se prueba primero (ATSPA5).
+static unsigned spa5_seen;
+
+static bool spy_exchange(void *context, const char *command, char *response, size_t capacity,
+                         uint32_t timeout_ms)
+{
+    if (strcmp(command, "ATSPA5\r") == 0) {
+        ++spa5_seen;
+    }
+    return elm327_stream_exchange(context, command, response, capacity, timeout_ms);
+}
+
+static void check_learned_protocol(void)
+{
+    vclock_t clock = {0};
+    elm327_fake_t fake;
+    elm327_fake_init(&fake);
+    fake_stream_t s;
+    elm327_stream_t stream;
+    stream_setup(&s, &stream, &clock, &fake);
+    capture_t cap;
+    memset(&cap, 0, sizeof cap);
+    protocol_memory_t memory;
+    assert(protocol_memory_parse(&memory, ELM327_FAKE_VIN " iso14230-4-kwp-fast\n"));
+
+    static obd_client_t client;
+    const obd_client_config_t config = {1000, 60000, true};
+    const obd_clock_t vclock = {vclock_now, vclock_sleep, &clock};
+    const obd_client_io_t io = {cap_log, cap_emit, NULL, &cap};
+    assert(obd_client_init(&client, &config, spy_exchange, &stream, vclock, io, &memory));
+    assert(logged(&cap, "Protocolo aprendido: iso14230-4-kwp-fast"));
+    bool emitted = false;
+    obd_client_step(&client, &emitted);
+    assert(emitted && spa5_seen == 1);
+}
+
+// Corte del enlace de 90 s con el motor en marcha y un alternador que no pasa de 12,6 V
+// (Aveo, 2026-12-09): debe volver a leer en cuanto el adaptador regresa.
+static void check_link_outage(void)
+{
+    vclock_t clock = {5000};
+    elm327_fake_t fake;
+    elm327_fake_init(&fake);
+    fake.voltage_v = 12.6;
+    fake_stream_t s;
+    elm327_stream_t stream;
+    stream_setup(&s, &stream, &clock, &fake);
+    capture_t cap;
+    memset(&cap, 0, sizeof cap);
+    static obd_client_t client;
+    const obd_client_config_t config = {1000, 60000, false};
+    const obd_clock_t vclock = {vclock_now, vclock_sleep, &clock};
+    const obd_client_io_t io = {cap_log, cap_emit, NULL, &cap};
+    assert(obd_client_init(&client, &config, elm327_stream_exchange, &stream, vclock, io, NULL));
+    run_for(&client, &clock, 20000);
+
+    fake.adapter_on = false;
+    s.connected = false;
+    s.can_connect = false;
+    run_for(&client, &clock, 90000);
+    assert(client.power.state == POWER_SLEEP);
+
+    fake.adapter_on = true;
+    s.can_connect = true;
+    fake.voltage_v = 12.5;
+    unsigned before = cap.emitted;
+    uint32_t back = clock.now;
+    while (client.power.state != POWER_ACTIVE) {
+        clock.now += obd_client_step(&client, NULL);
+        assert(clock.now - back < 15000); // el siguiente ATRV (cada 10 s) y una consulta
+    }
+    run_for(&client, &clock, 5000);
+    assert(cap.emitted > before);
+}
+
+// Ctrl+C a mitad de una muestra: el limitador cancela la espera. No es un fallo del
+// vehículo: ni aviso, ni silencio para el monitor de reposo, ni desconexión.
+static bool stop_requested;
+
+static bool stoppable_sleep(void *context, uint32_t ms)
+{
+    ((vclock_t *)context)->now += ms;
+    return !stop_requested;
+}
+
+static void check_cancelled_sample(void)
+{
+    vclock_t clock = {5000};
+    elm327_fake_t fake;
+    elm327_fake_init(&fake);
+    fake_stream_t s;
+    elm327_stream_t stream;
+    stream_setup(&s, &stream, &clock, &fake);
+    capture_t cap;
+    memset(&cap, 0, sizeof cap);
+    static obd_client_t client;
+    const obd_client_config_t config = {1000, 60000, false};
+    const obd_clock_t clock_fns = {vclock_now, stoppable_sleep, &clock};
+    const obd_client_io_t io = {cap_log, cap_emit, NULL, &cap};
+    assert(obd_client_init(&client, &config, elm327_stream_exchange, &stream, clock_fns, io, NULL));
+    run_for(&client, &clock, 3000);
+    unsigned logs = cap.log_count;
+    stop_requested = true;
+    clock.now += obd_client_step(&client, NULL);
+    stop_requested = false;
+    assert(cap.log_count == logs);
+    assert(client.power.state == POWER_ACTIVE);
+    assert(client.power.silent_count == 0);
+    assert(client.session.connected);
+}
+
+int main(void)
+{
+    check_stream();
+    check_client();
+    check_learned_protocol();
+    check_link_outage();
+    check_cancelled_sample();
+    puts("obd_client_test: OK");
+    return 0;
+}

@@ -10,7 +10,7 @@ QUIET_POLICY := -DDRIVECORE_OBD_POLICY_SILENT
 
 .PHONY: test test-contracts test-mobile simulate live-rfcomm
 
-test: $(BIN)/alerts_test $(BIN)/obd_test $(BIN)/obd_request_test $(BIN)/dtc_test $(BIN)/obd_limiter_test $(BIN)/elm327_session_test $(BIN)/power_monitor_test $(BIN)/obd_policy_test $(BIN)/obd_policy_extended_test $(BIN)/gnss_test $(BIN)/elm327_test $(BIN)/telemetry_test $(BIN)/sync_proto_test $(BIN)/simulate
+test: $(BIN)/alerts_test $(BIN)/obd_test $(BIN)/obd_request_test $(BIN)/dtc_test $(BIN)/obd_limiter_test $(BIN)/elm327_session_test $(BIN)/power_monitor_test $(BIN)/obd_client_test $(BIN)/obd_policy_test $(BIN)/obd_policy_extended_test $(BIN)/gnss_test $(BIN)/elm327_test $(BIN)/telemetry_test $(BIN)/sync_proto_test $(BIN)/simulate
 	$(BIN)/alerts_test
 	$(BIN)/obd_test
 	$(BIN)/obd_request_test
@@ -18,6 +18,7 @@ test: $(BIN)/alerts_test $(BIN)/obd_test $(BIN)/obd_request_test $(BIN)/dtc_test
 	$(BIN)/obd_limiter_test
 	$(BIN)/elm327_session_test
 	$(BIN)/power_monitor_test
+	$(BIN)/obd_client_test
 	$(BIN)/obd_policy_test
 	$(BIN)/obd_policy_extended_test
 	$(BIN)/gnss_test
@@ -65,6 +66,12 @@ $(BIN)/elm327_session_test: tests/elm327_session_test.c $(addprefix $(CORE)/,elm
 $(BIN)/power_monitor_test: tests/power_monitor_test.c $(CORE)/power_monitor.c $(CORE)/power_monitor.h | $(BIN)
 	$(CC) $(CFLAGS) -I$(CORE) $(filter %.c,$^) -o $@
 
+# Cliente OBD completo (obd_client): la herramienta RFCOMM, el puente de banco y el firmware.
+CLIENT_SRCS := $(addprefix $(CORE)/,obd_client.c obd_client.h elm327.c elm327.h elm327_session.c elm327_session.h obd.c obd.h obd_limiter.c obd_limiter.h protocol_memory.c protocol_memory.h power_monitor.c power_monitor.h telemetry.c telemetry.h gnss.c gnss.h dtc_monitor.c dtc_monitor.h) $(POLICY)
+
+$(BIN)/obd_client_test: tests/obd_client_test.c tests/elm327_fake.c tests/elm327_fake.h $(CORE)/elm327_stream.c $(CORE)/elm327_stream.h $(CLIENT_SRCS) | $(BIN)
+	$(CC) $(CFLAGS) -I$(CORE) $(filter %.c,$^) -lm -o $@
+
 # La prueba lee docs/seguridad.md: se recompila si cambia la tabla.
 
 $(BIN)/obd_policy_test: tests/obd_policy_test.c $(POLICY) docs/seguridad.md | $(BIN)
@@ -91,7 +98,7 @@ $(BIN)/simulate: tests/simulate.c $(addprefix $(CORE)/,obd.c obd.h telemetry.c t
 $(BIN)/simulate_status: tests/simulate_status.c $(addprefix $(CORE)/,sync_proto.c sync_proto.h elm327.c elm327.h obd.h) $(POLICY) | $(BIN)
 	$(CC) $(CFLAGS) -I$(CORE) $(filter %.c,$^) -o $@
 
-$(BIN)/elm327_rfcomm: tools/elm327_rfcomm.c $(addprefix $(CORE)/,elm327.c elm327.h elm327_session.c elm327_session.h obd.c obd.h obd_limiter.c obd_limiter.h protocol_memory.c protocol_memory.h power_monitor.c power_monitor.h telemetry.c telemetry.h gnss.c gnss.h dtc_monitor.c dtc_monitor.h) $(POLICY) | $(BIN)
+$(BIN)/elm327_rfcomm: tools/elm327_rfcomm.c $(CLIENT_SRCS) | $(BIN)
 	$(CC) $(CFLAGS) -I$(CORE) $(filter %.c,$^) -lm -o $@
 
 MAC ?=
@@ -126,3 +133,37 @@ $(WOKWI)/%: firmware/arduino/% | $(WOKWI)
 
 $(WOKWI)/%: firmware/% | $(WOKWI)
 	cp $< $@
+
+# Puente de banco (solo pruebas; el destino definitivo es el ESP32): obd_client en una placa
+# Arduino que llega al ELM327 a través de la PC. make bridge-upload BRIDGE_FQBN=... PORT=...
+BRIDGE := $(BIN)/bridge
+BRIDGE_FQBN ?= esp8266:esp8266:nodemcuv2
+PORT ?= /dev/ttyUSB0
+BRIDGE_CORE := $(filter $(CORE)/%,$(CLIENT_SRCS)) $(addprefix $(CORE)/,elm327_stream.c elm327_stream.h alerts.c alerts.h)
+BRIDGE_HAL := $(addprefix firmware/arduino/,hal_oled.h hal_oled.cpp hal_audio.h hal_audio.cpp)
+BRIDGE_FILES := $(BRIDGE)/bridge.ino $(addprefix $(BRIDGE)/,$(notdir $(BRIDGE_CORE) $(BRIDGE_HAL)))
+
+.PHONY: bridge-sketch bridge-build bridge-upload
+bridge-sketch: $(BRIDGE_FILES)
+
+$(BRIDGE):
+	mkdir -p $@
+
+$(BRIDGE)/bridge.ino: firmware/bench-bridge.ino.inc | $(BRIDGE)
+	cp $< $@
+
+$(BRIDGE)/%: $(CORE)/% | $(BRIDGE)
+	cp $< $@
+
+$(BRIDGE)/%: firmware/arduino/% | $(BRIDGE)
+	cp $< $@
+
+# Una carpeta de compilación por placa: si no, arduino-cli comparte la caché del sketch y
+# puede cargar en un ESP8266 la imagen compilada antes para un ESP32.
+BRIDGE_OUT = $(BIN)/bridge-out/$(subst :,_,$(BRIDGE_FQBN))
+
+bridge-build: $(BRIDGE_FILES)
+	arduino-cli compile --fqbn $(BRIDGE_FQBN) --warnings all --build-path $(BRIDGE_OUT) $(BRIDGE)
+
+bridge-upload: bridge-build
+	arduino-cli upload --fqbn $(BRIDGE_FQBN) -p $(PORT) --input-dir $(BRIDGE_OUT) $(BRIDGE)

@@ -1,12 +1,8 @@
 #define _POSIX_C_SOURCE 200809L
 
-#include "dtc_monitor.h"
 #include "elm327.h"
-#include "elm327_session.h"
-#include "obd_limiter.h"
-#include "power_monitor.h"
+#include "obd_client.h"
 #include "protocol_memory.h"
-#include "telemetry.h"
 
 #include <errno.h>
 #include <poll.h>
@@ -49,8 +45,7 @@ enum {
     DEFAULT_CHANNEL = 1,
     DEFAULT_SAMPLES = 10,
     DEFAULT_INTERVAL_MS = 1000,
-    DEFAULT_DTC_INTERVAL_MS = 60000,
-    DTC_RETRY_MS = 5000
+    DEFAULT_DTC_INTERVAL_MS = 60000
 };
 
 static volatile sig_atomic_t g_stop = 0;
@@ -320,32 +315,6 @@ static void print_usage(const char *prog)
             prog, DEFAULT_CHANNEL, DEFAULT_SAMPLES, DEFAULT_INTERVAL_MS, DEFAULT_DTC_INTERVAL_MS);
 }
 
-static void log_dtc_list(const char *label, const dtc_list_t *list)
-{
-    fprintf(stderr, "DTC %-17s ", label);
-    switch (list->state) {
-    case DTC_LIST_UNKNOWN:
-        fprintf(stderr, "sin respuesta\n");
-        return;
-    case DTC_LIST_UNSUPPORTED:
-        fprintf(stderr, "no soportado\n");
-        return;
-    case DTC_LIST_OK:
-        break;
-    }
-    if (list->total == 0) {
-        fprintf(stderr, "ninguno\n");
-        return;
-    }
-    for (size_t i = 0; i < list->count; ++i) {
-        fprintf(stderr, "%s%s", i > 0 ? " " : "", list->codes[i]);
-    }
-    if (list->total > list->count) {
-        fprintf(stderr, " (+%zu)", list->total - list->count);
-    }
-    fprintf(stderr, "\n");
-}
-
 static uint32_t clock_now(void *context)
 {
     (void)context;
@@ -357,23 +326,6 @@ static bool clock_sleep(void *context, uint32_t ms)
     (void)context;
     sleep_ms(ms);
     return !g_stop; // Ctrl+C: el limitador no consulta al vehículo
-}
-
-static const char *status_name(elm327_status_t status)
-{
-    switch (status) {
-    case ELM327_OK: return "OK";
-    case ELM327_ERR_EMPTY: return "respuesta vacía";
-    case ELM327_ERR_NO_DATA: return "NO DATA";
-    case ELM327_ERR_STOPPED: return "STOPPED";
-    case ELM327_ERR_UNABLE_TO_CONNECT: return "UNABLE TO CONNECT";
-    case ELM327_ERR_BUS_ERROR: return "error de bus";
-    case ELM327_ERR_UNKNOWN_CMD: return "comando desconocido";
-    case ELM327_ERR_FORMAT: return "formato inválido";
-    case ELM327_ERR_OVERFLOW: return "respuesta demasiado larga";
-    case ELM327_ERR_LINK: return "el adaptador no responde";
-    }
-    return "?";
 }
 
 static void load_protocol_memory(const char *path, protocol_memory_t *memory)
@@ -390,13 +342,29 @@ static void load_protocol_memory(const char *path, protocol_memory_t *memory)
     protocol_memory_parse(memory, text);
 }
 
-static void save_protocol_memory(const char *path, const protocol_memory_t *memory)
+static void log_line(void *context, const char *text)
 {
+    (void)context;
+    fprintf(stderr, "%s\n", text);
+}
+
+static void emit_line(void *context, const char *json)
+{
+    (void)context;
+    puts(json);
+    fflush(stdout);
+}
+
+static void save_protocol_memory(void *context, const protocol_memory_t *memory)
+{
+    const char *path = context;
     char text[512];
     int written = protocol_memory_format(memory, text, sizeof text);
     FILE *file = fopen(path, "w");
     if (!file || written < 0 || (size_t)written >= sizeof text || fputs(text, file) == EOF) {
         fprintf(stderr, "Aviso: no se pudo guardar %s\n", path);
+    } else {
+        fprintf(stderr, "Protocolo guardado en %s\n", path);
     }
     if (file) {
         fclose(file);
@@ -471,169 +439,25 @@ int main(int argc, char **argv)
     ctx.addr.rc_channel = (uint8_t)channel;
     fprintf(stderr, "Adaptador %s (RFCOMM canal %lu)\n", mac_str, channel);
 
-    // Mismo camino que el firmware: sesión con reconexión, limitador y política.
-    elm327_link_t link = ELM327_LINK(rfcomm_exchange, &ctx);
+    // Mismo cliente que el firmware: sesión con reconexión, limitador, política y reposo.
     protocol_memory_t memory;
     load_protocol_memory(protocol_file, &memory);
-    elm327_protocol_t learned = protocol_memory_preferred(&memory);
-    if (learned != ELM327_PROTOCOL_UNKNOWN) {
-        fprintf(stderr, "Protocolo aprendido: %s (se prueba primero)\n",
-                elm327_protocol_id(learned));
-    }
-    elm327_session_t session;
-    elm327_session_init(&session, &link, learned, ELM327_SESSION_BACKOFF_BASE_MS,
-                        ELM327_SESSION_BACKOFF_MAX_MS);
-
-    obd_limiter_t limiter;
-    const obd_transport_t elm = {elm327_request, &link};
+    static obd_client_t client;
+    const obd_client_config_t config = {(uint32_t)interval_ms, (uint32_t)dtc_interval_ms,
+                                        verbose};
     const obd_clock_t clock = {clock_now, clock_sleep, NULL};
-    obd_limiter_init(&limiter, elm, clock, OBD_LIMITER_DEFAULT_MIN_INTERVAL_MS,
-                     OBD_LIMITER_DEFAULT_MAX_PER_SECOND);
-    const obd_transport_t transport = obd_limiter_transport(&limiter);
+    const obd_client_io_t io = {log_line, emit_line,
+                                protocol_file ? save_protocol_memory : NULL,
+                                (void *)protocol_file};
+    if (!obd_client_init(&client, &config, rfcomm_exchange, &ctx, clock, io, &memory)) {
+        fprintf(stderr, "Error: configuración inválida.\n");
+        return 2;
+    }
 
-    dtc_monitor_t dtc_monitor;
-    dtc_monitor_init(&dtc_monitor, (uint32_t)dtc_interval_ms, DTC_RETRY_MS);
-    unsigned seq = 0;
-    unsigned logged_failures = 0;
-    uint64_t connected_at = 0;
-    power_monitor_t power;
-    const power_config_t power_config = POWER_CONFIG_DEFAULT;
-    power_monitor_init(&power, &power_config);
-    power_state_t power_state = POWER_ACTIVE;
-
-    while (!g_stop && (samples == 0 || seq < samples)) {
-        uint64_t cycle_start = monotonic_ms();
-        uint32_t now = (uint32_t)cycle_start;
-        power_action_t action = power_monitor_next(&power, now);
-        power_input_t input = {0};
-        bool emitted = false;
-
-        if (action == POWER_ACTION_WAIT) {
-            power_monitor_update(&power, NULL, now);
-        } else if (action == POWER_ACTION_PROBE_VOLTAGE) {
-            // Reposo: solo ATRV, que mide el adaptador sin tráfico en el bus.
-            input.voltage_tried = true;
-            input.has_voltage = elm327_read_voltage(&link, &input.voltage_v);
-            power_monitor_update(&power, &input, now);
-            if (verbose || power.state != POWER_SLEEP) {
-                fprintf(stderr, "Reposo: ATRV %s\n", input.has_voltage ? "leído" : "sin respuesta");
-            }
-        } else {
-            unsigned failures_before = session.failures;
-            bool was_connected = session.connected;
-            if (!elm327_session_ensure(&session, now)) {
-                // Un intento fallido de conectar cuenta como silencio; la espera no.
-                if (session.failures != failures_before) {
-                    input.obd_tried = true;
-                }
-                if (session.failures != logged_failures) {
-                    fprintf(stderr, "Adaptador sin respuesta; reintento en %u ms.\n",
-                            (unsigned)elm327_session_backoff_ms(&session));
-                    logged_failures = session.failures;
-                }
-                power_monitor_update(&power, input.obd_tried ? &input : NULL, now);
-            } else {
-                if (!was_connected) {
-                    connected_at = monotonic_ms();
-                    char raw[64];
-                    if (rfcomm_exchange(&ctx, "ATI\r", raw, sizeof raw, ELM327_TIMEOUT_AT_MS)) {
-                        char *name = raw + strspn(raw, "\r\n ");
-                        name[strcspn(name, "\r>")] = '\0';
-                        fprintf(stderr, "Adaptador: %s\n", name);
-                    }
-                }
-
-                telemetry_sample_t sample;
-                bool ok;
-                if (action == POWER_ACTION_PROBE_OBD) {
-                    // Reposo sin voltaje: una sola solicitud (RPM), muy espaciada.
-                    uint8_t response[8];
-                    size_t length = 0;
-                    ok = obd_request_pid(&transport, 0x0C, response, sizeof response, &length) ==
-                             OBD_OK &&
-                         obd_decode(0x0C, response, length, &sample.rpm);
-                } else {
-                    ok = telemetry_collect(&transport, seq, &sample);
-                }
-                elm327_session_report(&session, ok, (uint32_t)monotonic_ms());
-                input.obd_tried = true;
-                input.obd_ok = ok;
-                input.rpm = ok ? sample.rpm : 0.0;
-                // ATRV en cada muestra, también si el OBD calla: es el indicio de apagado.
-                input.voltage_tried = true;
-                input.has_voltage = elm327_read_voltage(&link, &input.voltage_v);
-                power_monitor_update(&power, &input, (uint32_t)monotonic_ms());
-
-                if (!ok) {
-                    if (g_stop) {
-                        break;
-                    }
-                    fprintf(stderr, "Aviso: falló la lectura OBD-II (%s)%s\n",
-                            status_name(link.last_status),
-                            session.connected ? "." : "; se reconectará.");
-                } else if (action == POWER_ACTION_SAMPLE) {
-                    logged_failures = 0;
-                    sample.has_battery_v = input.has_voltage;
-                    sample.battery_v = input.has_voltage ? input.voltage_v : 0.0;
-
-                    // Identificación tras la primera muestra (con ATSP0 el protocolo se
-                    // detecta ahí).
-                    if (elm327_session_identify(&session, &transport)) {
-                        fprintf(stderr, "Primera respuesta en %llu ms.\n",
-                                (unsigned long long)(monotonic_ms() - connected_at));
-                        fprintf(stderr, "Protocolo: %s (%s)\n",
-                                elm327_protocol_id(session.protocol),
-                                elm327_protocol_label(session.protocol));
-                        fprintf(stderr, "VIN:       %s\n",
-                                session.vin[0] ? session.vin : "no disponible");
-                        if (protocol_file &&
-                            protocol_memory_remember(&memory, session.vin, session.protocol)) {
-                            save_protocol_memory(protocol_file, &memory);
-                            fprintf(stderr, "Protocolo guardado en %s\n", protocol_file);
-                        }
-                    }
-
-                    // DTC al iniciar y luego cada --dtc-interval-ms, no en cada muestra.
-                    if (power.state == POWER_ACTIVE &&
-                        dtc_monitor_poll(&dtc_monitor, &transport, (uint32_t)monotonic_ms())) {
-                        log_dtc_list("almacenados (03)", &dtc_monitor.stored);
-                        log_dtc_list("pendientes (07)", &dtc_monitor.pending);
-                        log_dtc_list("permanentes (0A)", &dtc_monitor.permanent);
-                    }
-
-                    // contracts/telemetry-v2.schema.json con el serializador del firmware.
-                    char line[512];
-                    int written = telemetry_format_json_v2(
-                        &sample, "obd2", NULL, dtc_monitor.stored.codes[0],
-                        dtc_monitor.stored.count, line, sizeof line);
-                    if (written > 0 && (size_t)written < sizeof line) {
-                        puts(line);
-                        fflush(stdout);
-                    }
-                    ++seq;
-                    emitted = true;
-                }
-            }
-        }
-
-        if (power.state != power_state) {
-            fprintf(stderr, "Estado: %s -> %s\n", power_state_name(power_state),
-                    power_state_name(power.state));
-            if (power.state == POWER_SLEEP) {
-                // Deja de consultar: al despertar se reinicia el adaptador y se identifica.
-                elm327_session_suspend(&session);
-                fprintf(stderr, "Reposo: sin consultas OBD; ATRV cada %u ms.\n",
-                        (unsigned)power_config.voltage_probe_ms);
-            }
-            power_state = power.state;
-        }
-
-        if (samples == 0 || seq < samples) {
-            uint64_t elapsed = monotonic_ms() - cycle_start;
-            uint64_t period = emitted || action == POWER_ACTION_SAMPLE ? interval_ms : 200;
-            if (elapsed < period) {
-                sleep_ms(period - elapsed);
-            }
+    while (!g_stop && (samples == 0 || client.sequence < samples)) {
+        uint32_t wait = obd_client_step(&client, NULL);
+        if (samples == 0 || client.sequence < samples) {
+            sleep_ms(wait);
         }
     }
 

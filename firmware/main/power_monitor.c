@@ -31,6 +31,7 @@ static void enter_active(power_monitor_t *monitor)
 static void enter_sleep(power_monitor_t *monitor, uint32_t now_ms)
 {
     monitor->state = POWER_SLEEP;
+    monitor->recheck_engine = false;
     monitor->next_voltage_probe_ms = now_ms + monitor->config.voltage_probe_ms;
     monitor->next_obd_probe_ms = now_ms + monitor->config.obd_probe_ms;
     // La ventana empieza con el último voltaje antes del reposo.
@@ -75,6 +76,11 @@ power_action_t power_monitor_next(power_monitor_t *monitor, uint32_t now_ms)
         monitor->next_voltage_probe_ms = now_ms + c->voltage_probe_ms;
         return POWER_ACTION_PROBE_VOLTAGE;
     }
+    if (monitor->recheck_engine) {
+        // El adaptador volvió tras un corte: una sola solicitud para ver si el motor gira.
+        monitor->recheck_engine = false;
+        return POWER_ACTION_PROBE_OBD;
+    }
     if (!monitor->voltage_seen && c->obd_probe_ms > 0 &&
         reached(now_ms, monitor->next_obd_probe_ms)) {
         monitor->next_obd_probe_ms = now_ms + c->obd_probe_ms;
@@ -88,6 +94,12 @@ static power_state_t update_sleep(power_monitor_t *monitor, const power_input_t 
     const power_config_t *c = &monitor->config;
     // Solo una lectura de voltaje informa si el adaptador lo da (no una lectura GNSS).
     if (in->voltage_tried || in->has_voltage) {
+        // El voltaje vuelve tras un corte del enlace (adaptador desconectado, Bluetooth
+        // caído): el motor pudo arrancar mientras tanto. Con un alternador que no pasa de
+        // 12,6 V no hay subida que lo delate (Aveo, 2026-12-09), así que se consulta RPM.
+        if (in->has_voltage && !monitor->voltage_seen) {
+            monitor->recheck_engine = true;
+        }
         monitor->voltage_seen = in->has_voltage;
     }
 
