@@ -56,7 +56,7 @@ bool elm327_fake_reply(elm327_fake_t *fake, const char *command, char *response,
         return reply(response, capacity, "\r\rELM327 v1.5");
     }
     if (strcmp(cmd, "ATI") == 0) {
-        return reply(response, capacity, "ELM327 v1.5");
+        return reply(response, capacity, fake->name ? fake->name : "ELM327 v1.5");
     }
     if (strcmp(cmd, "ATRV") == 0) {
         ++fake->voltage_reads;

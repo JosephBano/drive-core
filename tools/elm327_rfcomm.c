@@ -5,6 +5,7 @@
 #include "protocol_memory.h"
 
 #include <errno.h>
+#include <fcntl.h>
 #include <poll.h>
 #include <signal.h>
 #include <stdbool.h>
@@ -360,7 +361,12 @@ static void save_protocol_memory(void *context, const protocol_memory_t *memory)
     const char *path = context;
     char text[512];
     int written = protocol_memory_format(memory, text, sizeof text);
-    FILE *file = fopen(path, "w");
+    // Contiene el VIN: solo legible por el usuario.
+    int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+    FILE *file = fd >= 0 ? fdopen(fd, "w") : NULL;
+    if (fd >= 0 && !file) {
+        close(fd);
+    }
     if (!file || written < 0 || (size_t)written >= sizeof text || fputs(text, file) == EOF) {
         fprintf(stderr, "Aviso: no se pudo guardar %s\n", path);
     } else {

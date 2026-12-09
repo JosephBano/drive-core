@@ -16,6 +16,14 @@ static void logf_line(const obd_client_t *client, const char *format, ...)
     va_start(args, format);
     vsnprintf(text, sizeof text, format, args);
     va_end(args);
+    // Lo que viene del adaptador (nombre, errores) no debe partir la línea: en el puente
+    // un salto de línea inyectaría un mensaje del protocolo USB. Se conservan los bytes
+    // >= 0x80 (UTF-8 de los mensajes).
+    for (char *c = text; *c != '\0'; ++c) {
+        if ((unsigned char)*c < 0x20 || (unsigned char)*c == 0x7F) {
+            *c = '?';
+        }
+    }
     client->io.log(client->io.context, text);
 }
 
@@ -117,7 +125,7 @@ static void log_adapter_name(obd_client_t *client)
     if (client->link.exchange(client->link.context, "ATI\r", raw, sizeof raw,
                               ELM327_TIMEOUT_AT_MS)) {
         char *name = raw + strspn(raw, "\r\n ");
-        name[strcspn(name, "\r>")] = '\0';
+        name[strcspn(name, "\r\n>")] = '\0';
         logf_line(client, "Adaptador: %s", name);
     }
 }

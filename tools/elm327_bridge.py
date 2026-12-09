@@ -58,7 +58,20 @@ def reset_board(fd):
 
 
 def printable(data):
-    return data.decode("ascii", "replace").replace("\r", "\\r").replace("\n", "\\n")
+    """Bytes del adaptador en texto seguro para la terminal y el registro."""
+    return "".join(chr(b) if 0x20 <= b <= 0x7E else f"\\x{b:02X}" for b in data)
+
+
+def safe_text(text):
+    """Escapa los caracteres de control (secuencias de terminal, saltos de línea)."""
+    return "".join(c if c.isprintable() else f"\\x{ord(c):02X}" for c in text)
+
+
+def open_private(path):
+    """Abre para añadir, solo legible por el usuario: los registros contienen el VIN."""
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+    os.fchmod(fd, 0o600)
+    return os.fdopen(fd, "a", encoding="utf-8")
 
 
 class RfcommAdapter:
@@ -230,7 +243,7 @@ LOG_FILE = None
 
 def log(text):
     stamp = time.strftime("%H:%M:%S")
-    line = f"[{stamp}] {text}"
+    line = f"[{stamp}] {safe_text(text)}"
     print(line, file=sys.stderr, flush=True)
     if LOG_FILE:
         LOG_FILE.write(line + "\n")
@@ -262,8 +275,8 @@ def main():
 
     for path in (args.out, args.log):
         os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
-    LOG_FILE = open(args.log, "a", encoding="utf-8")
-    out = open(args.out, "a", encoding="utf-8")
+    LOG_FILE = open_private(args.log)
+    out = open_private(args.out)
 
     if args.fake:
         adapter = FakeAdapter(args.fake_off_after, args.fake_on_after, args.fake_latency,
@@ -336,10 +349,11 @@ def main():
                 elif text.startswith("L "):
                     log(f"placa: {text[2:]}")
                 elif text.startswith("J "):
-                    out.write(text[2:] + "\n")
+                    sample = safe_text(text[2:])
+                    out.write(sample + "\n")
                     out.flush()
                     samples += 1
-                    print(text[2:], flush=True)
+                    print(sample, flush=True)
                 elif text.strip() and text.isprintable():
                     log(f"placa (sin formato): {text}")
                 # Lo demás es el arranque de la ROM (74880 baudios): se ignora.

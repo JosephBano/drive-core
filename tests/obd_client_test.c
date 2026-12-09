@@ -455,6 +455,32 @@ static void check_cancelled_sample(void)
     assert(client.session.connected);
 }
 
+// Un adaptador con un nombre que trae control o saltos de línea no parte el registro.
+static void check_hostile_adapter_name(void)
+{
+    vclock_t clock = {5000};
+    elm327_fake_t fake;
+    elm327_fake_init(&fake);
+    fake.name = "EVIL\x1b[2J\tX";
+    fake_stream_t s;
+    elm327_stream_t stream;
+    stream_setup(&s, &stream, &clock, &fake);
+    capture_t cap;
+    memset(&cap, 0, sizeof cap);
+    static obd_client_t client;
+    const obd_client_config_t config = {1000, 60000, false};
+    const obd_clock_t vclock = {vclock_now, vclock_sleep, &clock};
+    const obd_client_io_t io = {cap_log, cap_emit, NULL, &cap};
+    assert(obd_client_init(&client, &config, elm327_stream_exchange, &stream, vclock, io, NULL));
+    obd_client_step(&client, NULL);
+    assert(logged(&cap, "Adaptador: EVIL?[2J?X"));
+    for (unsigned i = 0; i < cap.log_count && i < 64; ++i) {
+        for (const char *c = cap.logs[i]; *c; ++c) {
+            assert((unsigned char)*c >= 0x20 && (unsigned char)*c != 0x7F);
+        }
+    }
+}
+
 int main(void)
 {
     check_stream();
@@ -462,6 +488,7 @@ int main(void)
     check_learned_protocol();
     check_link_outage();
     check_cancelled_sample();
+    check_hostile_adapter_name();
     puts("obd_client_test: OK");
     return 0;
 }

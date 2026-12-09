@@ -22,6 +22,7 @@ typedef struct {
     unsigned resets;       // ATZ recibidos
     unsigned voltage_reads;
     bool bare_cr_seen;     // se envió un comando vacío o un CR suelto
+    const char *name;      // respuesta a ATI (NULL = "ELM327 v1.5")
 } elm327_fake_t;
 
 void elm327_fake_init(elm327_fake_t *fake);
