@@ -1,4 +1,4 @@
-#include "hal_buzzer_idf.h"
+#include "hal_buzzer.h"
 
 #include "driver/gpio.h"
 #include "driver/ledc.h"

@@ -1,4 +1,4 @@
-#include "hal_oled_idf.h"
+#include "hal_display.h"
 
 #include "driver/i2c_master.h"
 #include "esp_log.h"
@@ -184,7 +184,7 @@ static void fill_page(int page, uint8_t value)
     }
 }
 
-bool hal_oled_init(const char *firmware_version)
+bool hal_display_init(const char *firmware_version)
 {
     i2c_master_bus_config_t bus_cfg = {
         .i2c_port = I2C_NUM_0,
@@ -248,7 +248,7 @@ bool hal_oled_init(const char *firmware_version)
     return true;
 }
 
-void hal_oled_set_power(bool on)
+void hal_display_set_power(bool on)
 {
     if (!oled_ready || oled_power_on == on) {
         return;
@@ -258,12 +258,12 @@ void hal_oled_set_power(bool on)
     }
 }
 
-bool hal_oled_is_ready(void)
+bool hal_display_is_ready(void)
 {
     return oled_ready;
 }
 
-void hal_oled_render(const char *firmware_version, const hal_oled_status_t *status)
+void hal_display_render(const char *firmware_version, const hal_display_status_t *status)
 {
     if (!oled_ready || !status || !oled_power_on) {
         return;

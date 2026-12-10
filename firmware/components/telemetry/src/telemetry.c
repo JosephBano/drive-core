@@ -204,17 +204,10 @@ bool telemetry_simulate_v2(unsigned step, uint32_t now_ms, dtc_monitor_t *monito
         return false;
     }
     dtc_monitor_poll(monitor, &transport, now_ms);
-    // Voltaje simulado: el alternador carga más con más carga del motor (13,6–14,1 V).
-    unsigned phase = step % 20;
-    unsigned load = phase <= 10 ? phase : 20 - phase;
     collected.has_battery_v = true;
-    collected.battery_v = 13.6 + 0.1 * (double)(load / 2);
+    collected.battery_v = obd_simulate_battery_voltage(step);
 
-    gnss_fix_t position = {false, 0.0, 0.0, 0.0};
-    char nmea[128];
-    if (gnss_simulate_rmc(step, nmea, sizeof nmea) == 0 || !gnss_parse_rmc(nmea, &position)) {
-        position.valid = false;
-    }
+    gnss_fix_t position = gnss_simulate_fix(step);
 
     if (sample) {
         *sample = collected;

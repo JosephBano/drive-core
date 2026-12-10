@@ -1,4 +1,4 @@
-#include "hal_storage_idf.h"
+#include "hal_storage.h"
 
 #include "driver/sdspi_host.h"
 #include "driver/spi_common.h"
@@ -13,11 +13,10 @@
 #define SD_MISO_GPIO 19
 #define SD_MOSI_GPIO 23
 #define SD_MOUNT_POINT "/sdcard"
-#define SD_LOG_PATH "/sdcard/telemetry.jsonl"
+#define SD_LOG_PATH SD_MOUNT_POINT "/telemetry.jsonl"
 
 static const char *TAG = "hal_storage";
 static bool sd_ready = false;
-static sdmmc_card_t *sd_card = NULL;
 
 bool hal_storage_init(void)
 {
@@ -32,7 +31,7 @@ bool hal_storage_init(void)
     };
 
     esp_err_t err = spi_bus_initialize(host.slot, &bus_cfg, SDSPI_DEFAULT_DMA);
-    if (err != ESP_OK && err != ESP_ERR_INVALID_STATE) {
+    if (err != ESP_OK) {
         ESP_LOGW(TAG, "No se pudo iniciar bus SPI para microSD (%s)", esp_err_to_name(err));
         return false;
     }
@@ -43,14 +42,13 @@ bool hal_storage_init(void)
 
     esp_vfs_fat_sdmmc_mount_config_t mount_cfg = {
         .format_if_mount_failed = false,
-        .max_files = 2,
-        .allocation_unit_size = 16 * 1024,
+        .max_files = 1,
     };
 
-    err = esp_vfs_fat_sdspi_mount(SD_MOUNT_POINT, &host, &slot_cfg, &mount_cfg, &sd_card);
+    err = esp_vfs_fat_sdspi_mount(SD_MOUNT_POINT, &host, &slot_cfg, &mount_cfg, NULL);
     if (err != ESP_OK) {
-        ESP_LOGW(TAG, "microSD no detectada o sin FAT32 (%s)", esp_err_to_name(err));
-        sd_ready = false;
+        spi_bus_free(host.slot);
+        ESP_LOGW(TAG, "No se pudo montar la microSD (%s)", esp_err_to_name(err));
         return false;
     }
 
@@ -65,12 +63,15 @@ bool hal_storage_append_line(const char *json_line)
         return false;
     }
     FILE *file = fopen(SD_LOG_PATH, "a");
-    if (!file) {
-        return false;
+    bool ok = false;
+    if (file) {
+        bool written = fprintf(file, "%s\n", json_line) > 0;
+        ok = fclose(file) == 0 && written;
     }
-    bool ok = fprintf(file, "%s\n", json_line) > 0;
-    fflush(file);
-    fclose(file);
+    if (!ok) {
+        sd_ready = false;
+        ESP_LOGW(TAG, "Falló la escritura en %s. Registro suspendido hasta reiniciar.", SD_LOG_PATH);
+    }
     return ok;
 }
 

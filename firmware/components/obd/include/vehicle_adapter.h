@@ -40,6 +40,7 @@ typedef struct {
     bool (*name)(void *context, char *buffer, size_t capacity);
     // Descripción legible del último error; puede devolver NULL.
     const char *(*error)(void *context);
+    bool simulated; // la telemetría identifica las muestras ficticias
 } vehicle_adapter_t;
 
 #endif

@@ -1,5 +1,5 @@
-#ifndef DRIVECORE_HAL_BUZZER_IDF_H
-#define DRIVECORE_HAL_BUZZER_IDF_H
+#ifndef DRIVECORE_HAL_BUZZER_H
+#define DRIVECORE_HAL_BUZZER_H
 
 #include <stdbool.h>
 
