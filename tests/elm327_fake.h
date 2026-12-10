@@ -24,6 +24,10 @@ typedef struct {
     unsigned pid_requests[256]; // de ellas, las del servicio 01, por PID
     unsigned resets;       // ATZ recibidos
     unsigned voltage_reads;
+    bool headers;          // ATH1 recibido desde el último reinicio
+    const char *fail_cmd;  // comando que falla (NULL = ninguno)...
+    unsigned fail_times;   // ...cuántas veces más
+    bool fail_with_bus_error; // responde BUS ERROR; si no, el adaptador se reinicia y calla
     bool bare_cr_seen;     // se envió un comando vacío o un CR suelto
     const char *name;      // respuesta a ATI (NULL = "ELM327 v1.5")
 } elm327_fake_t;

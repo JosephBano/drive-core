@@ -24,8 +24,12 @@ static bool reply(char *response, size_t capacity, const char *text)
 }
 
 // Respuesta OBD: cada línea de text, con cabecera y suma de KWP2000 (ECU 11).
-static bool reply_obd(char *response, size_t capacity, const char *text)
+static bool reply_obd(const elm327_fake_t *fake, char *response, size_t capacity,
+                      const char *text)
 {
+    if (!fake->headers) {
+        return reply(response, capacity, text);
+    }
     char framed[256];
     size_t pos = 0;
     for (const char *line = text; *line != '\0';) {
@@ -46,7 +50,7 @@ static bool reply_obd(char *response, size_t capacity, const char *text)
 }
 
 // Respuesta de 09 02 en KWP: cinco mensajes, el primero con un solo carácter del VIN.
-static bool reply_vin(char *response, size_t capacity)
+static bool reply_vin(const elm327_fake_t *fake, char *response, size_t capacity)
 {
     const char *vin = ELM327_FAKE_VIN;
     char text[160];
@@ -58,7 +62,7 @@ static bool reply_vin(char *response, size_t capacity)
                                     (unsigned)vin[1 + (frame - 2) * 4 + i]);
         }
     }
-    return reply_obd(response, capacity, text);
+    return reply_obd(fake, response, capacity, text);
 }
 
 bool elm327_fake_reply(elm327_fake_t *fake, const char *command, char *response,
@@ -75,7 +79,16 @@ bool elm327_fake_reply(elm327_fake_t *fake, const char *command, char *response,
     char cmd[32];
     snprintf(cmd, sizeof cmd, "%.*s", (int)(length - 1), command);
 
+    const bool fails = fake->fail_cmd && fake->fail_times > 0 && strcmp(cmd, fake->fail_cmd) == 0;
+    if (fails) {
+        --fake->fail_times;
+    }
+    if (fails && !fake->fail_with_bus_error) {
+        fake->headers = false; // lo desconectaron: vuelve con los ajustes de fábrica
+        return false;
+    }
     if (strcmp(cmd, "ATZ") == 0) {
+        fake->headers = false;
         ++fake->resets;
         return reply(response, capacity, "\r\rELM327 v1.5");
     }
@@ -94,6 +107,9 @@ bool elm327_fake_reply(elm327_fake_t *fake, const char *command, char *response,
     if (strcmp(cmd, "ATDPN") == 0) {
         return reply(response, capacity, "A5");
     }
+    if (strcmp(cmd, "ATH1") == 0) {
+        fake->headers = true;
+    }
     if (strncmp(cmd, "AT", 2) == 0) {
         return reply(response, capacity, "OK");
     }
@@ -103,7 +119,7 @@ bool elm327_fake_reply(elm327_fake_t *fake, const char *command, char *response,
     if (strlen(cmd) == 4 && sscanf(cmd, "01%2x", &pid) == 1) {
         ++fake->pid_requests[pid];
     }
-    if (fake->bus_error) {
+    if (fake->bus_error || fails) {
         return reply(response, capacity, "BUS ERROR");
     }
     if (!fake->ecu_on) {
@@ -114,7 +130,7 @@ bool elm327_fake_reply(elm327_fake_t *fake, const char *command, char *response,
                        : strcmp(cmd, "0120") == 0 ? fake->masks[1]
                                                   : NULL;
     if (mask) {
-        return reply_obd(response, capacity, mask);
+        return reply_obd(fake, response, capacity, mask);
     }
     // Aveo 2014 en ralentí (docs/bitacora/2026-12-10-aveo-pids.md).
     static const char *const aveo[][2] = {
@@ -123,7 +139,7 @@ bool elm327_fake_reply(elm327_fake_t *fake, const char *command, char *response,
     };
     for (size_t i = 0; i < sizeof aveo / sizeof aveo[0]; ++i) {
         if (strcmp(cmd, aveo[i][0]) == 0) {
-            return reply_obd(response, capacity, aveo[i][1]);
+            return reply_obd(fake, response, capacity, aveo[i][1]);
         }
     }
     if (strcmp(cmd, "010C") == 0) {
@@ -133,7 +149,7 @@ bool elm327_fake_reply(elm327_fake_t *fake, const char *command, char *response,
     } else if (strcmp(cmd, "0105") == 0) {
         snprintf(text, sizeof text, "4105%02X", (unsigned)(fake->coolant_c + 40.0));
     } else if (strcmp(cmd, "0902") == 0) {
-        return reply_vin(response, capacity);
+        return reply_vin(fake, response, capacity);
     } else if (strcmp(cmd, "03") == 0) {
         snprintf(text, sizeof text, "43000000000000");
     } else if (strcmp(cmd, "07") == 0) {
@@ -143,5 +159,5 @@ bool elm327_fake_reply(elm327_fake_t *fake, const char *command, char *response,
     } else {
         return reply(response, capacity, "NO DATA");
     }
-    return reply_obd(response, capacity, text);
+    return reply_obd(fake, response, capacity, text);
 }

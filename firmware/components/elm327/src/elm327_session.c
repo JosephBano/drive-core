@@ -58,6 +58,9 @@ bool elm327_session_ensure(elm327_session_t *session, uint32_t now_ms)
 
 bool elm327_session_lost(const elm327_session_t *session)
 {
+    if (!session || !session->link) {
+        return true;
+    }
     elm327_status_t status = session->link->last_status;
     return session->link->link_failed || status == ELM327_ERR_LINK ||
            status == ELM327_ERR_UNABLE_TO_CONNECT || status == ELM327_ERR_BUS_ERROR;

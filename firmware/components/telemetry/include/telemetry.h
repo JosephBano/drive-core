@@ -33,7 +33,7 @@ bool telemetry_collect(const obd_transport_t *transport, const obd_pids_t *pids,
 // nuevo en cada conexión: los valores son de un vehículo.
 typedef struct {
     unsigned turn;   // muestras leídas
-    uint8_t next;    // desde qué PID buscar el siguiente
+    unsigned next;   // desde qué PID buscar el siguiente (hasta 0x100, uno más que el último)
     unsigned cycles; // vueltas completas
     bool valid[OBD_PARAM_COUNT]; // falso si nunca se leyó o falló la última vez
     double values[OBD_PARAM_COUNT];

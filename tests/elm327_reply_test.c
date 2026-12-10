@@ -117,6 +117,11 @@ static void check_iso_tp(void)
     assert(from("7E82101330171\r>", 0x7E8) == ELM327_ERR_FORMAT);
     assert(from("7E8100A430401180300\r>", 0x7E8) == ELM327_ERR_FORMAT);
     assert(from("7E8100A430401180300\r7E8024300\r>", 0x7E8) == ELM327_ERR_FORMAT);
+    // Un marco intermedio cortado o vacío: el relleno del último ocuparía su lugar.
+    assert(from("7E81011430701010102\r7E82103010401\r7E82205010601AAAAAA\r>", 0x7E8) ==
+           ELM327_ERR_FORMAT);
+    assert(from("7E8100A430401180300\r7E821\r7E82201330171AAAAAA\r>", 0x7E8) ==
+           ELM327_ERR_FORMAT);
     // Dos mensajes completos de la misma ECU.
     assert(from("7E803410D34\r7E803410D35\r>", 0x7E8) == ELM327_ERR_FORMAT);
     // El PCI anuncia más bytes de los recibidos, o ninguno; PCI desconocido.

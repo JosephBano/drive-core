@@ -161,6 +161,14 @@ static void check_rotation(void)
     assert(!rotation.valid[OBD_PARAM_ENGINE_THROTTLE]);
     assert(rotation.cycles == 3);
 
+    // Dar la vuelta cuenta aunque el último fuera FF.
+    rotation.next = 0x100;
+    unsigned cycles = rotation.cycles;
+    rotation.turn = 1; // no toca refrigerante
+    assert(telemetry_collect_rotating(&transport, &pids, &rotation, 10, &sample));
+    assert(rotation.cycles == cycles + 1);
+    rotation.turn = 10;
+
     // Un PID lento que calla deja de tener valor, pero la muestra sale.
     c.failing = 0x04;
     for (unsigned i = 0; i < 5; ++i) {

@@ -15,6 +15,9 @@ bool obd_pid_set_has(const obd_pid_set_t *set, uint8_t pid)
 
 void obd_pid_set_add(obd_pid_set_t *set, uint8_t pid)
 {
+    if (!set) {
+        return;
+    }
     set->bits[pid / 8] |= (uint8_t)(1u << (pid % 8));
 }
 

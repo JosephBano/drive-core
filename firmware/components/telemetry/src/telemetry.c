@@ -39,7 +39,7 @@ static uint8_t next_slow_pid(telemetry_rotation_t *rotation, const obd_pids_t *p
             if (position > UINT8_MAX) {
                 ++rotation->cycles;
             }
-            rotation->next = (uint8_t)(pid + 1);
+            rotation->next = pid + 1u;
             return pid;
         }
     }

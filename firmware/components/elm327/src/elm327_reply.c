@@ -211,7 +211,10 @@ static elm327_status_t append_can(message_t *message, const frame_t *frame)
         }
         ++message->next;
         size_t left = message->total - message->length;
-        size_t length = frame->length - 1 < left ? frame->length - 1 : left;
+        size_t length = left < CAN_MAX - 1 ? left : CAN_MAX - 1;
+        if (frame->length - 1 < length) {
+            return ELM327_ERR_FORMAT; // cortado: solo el último puede traer menos de 7 bytes
+        }
         elm327_status_t status = append(message, data + 1, length);
         if (message->length == message->total) {
             message->total = 0;

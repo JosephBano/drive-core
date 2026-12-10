@@ -7,6 +7,10 @@
 #include <stddef.h>
 #include <stdint.h>
 
+// Búfer suficiente para sync_format_status_json en el peor caso: los 248 PIDs, los DTC que
+// guarda dtc_monitor, e identificador y versión de hasta 32 caracteres.
+#define SYNC_STATUS_JSON_MAX 2048
+
 typedef struct {
     const char *device_id;
     const char *firmware_version;

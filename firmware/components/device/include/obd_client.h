@@ -50,6 +50,7 @@ typedef struct {
     obd_limiter_t limiter;
     obd_transport_t transport; // limitado: todo lo que va al vehículo pasa por aquí
     obd_pids_t pids;           // soportados; se descubren al conectar
+    bool pids_retried;         // ya se reconectó una vez por una lista incompleta
     bool pids_settled;         // ya no hace falta preguntar por ellos en esta conexión
     telemetry_rotation_t rotation; // los PID que no van en todas las muestras
     bool logged_rotation;      // ya se registró su primera vuelta

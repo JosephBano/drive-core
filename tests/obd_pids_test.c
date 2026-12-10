@@ -171,6 +171,8 @@ static void check_failures(void)
     static const row_t empty[] = {{0x00, 0x11, {0x41, 0x00, 0x00, 0x00, 0x00, 0x00}, 6}};
     assert(discover(&vehicle, ROWS(empty), &pids) == OBD_ERR_MALFORMED && !pids.known);
 
+    obd_pid_set_add(NULL, 0x0C); // no hace nada
+    assert(!obd_pid_set_has(NULL, 0x0C));
     assert(obd_discover_pids(NULL, &pids) == OBD_ERR_ARGUMENT);
     const obd_transport_t transport = {.request = unused_request, .context = NULL};
     assert(obd_discover_pids(&transport, NULL) == OBD_ERR_ARGUMENT);

@@ -521,11 +521,13 @@ static void check_probe_keeps_suspended(void)
 // Ctrl+C a mitad de una muestra: el limitador cancela la espera. No es un fallo del
 // vehículo: ni aviso, ni silencio para el monitor de reposo, ni desconexión.
 static bool stop_requested;
+static const elm327_fake_t *stop_fake; // corta tras la velocidad número stop_at_speed
+static unsigned stop_at_speed;
 
 static bool stoppable_sleep(void *context, uint32_t ms)
 {
     ((vclock_t *)context)->now += ms;
-    return !stop_requested;
+    return !stop_requested && !(stop_fake && stop_fake->pid_requests[0x0D] >= stop_at_speed);
 }
 
 static void check_cancelled_sample(void)
@@ -666,6 +668,67 @@ static void check_cancelled_discovery(void)
     assert(bench.cap.emitted == 0);
 }
 
+// Ctrl+C mientras se lee un PID lento: igual que en cualquier otra solicitud.
+static void check_cancelled_slow_pid(void)
+{
+    bench_start(&bench);
+    run_for(&bench.client, &bench.clock, 3500);
+    unsigned emitted = bench.cap.emitted;
+    unsigned logs = bench.cap.log_count;
+    unsigned reads = bench.fake.voltage_reads;
+    unsigned rpm = bench.fake.pid_requests[0x0C];
+    stop_at_speed = bench.fake.pid_requests[0x0D] + 1;
+    stop_fake = &bench.fake;
+    obd_client_step(&bench.client, NULL);
+    stop_fake = NULL;
+    assert(bench.fake.pid_requests[0x0C] == rpm + 1); // sí llegó a empezar la muestra
+    assert(bench.cap.emitted == emitted && bench.cap.log_count == logs);
+    assert(bench.fake.voltage_reads == reads);
+    assert(bench.client.session.connected && bench.client.power.silent_count == 0);
+}
+
+// El adaptador se desconecta y vuelve mientras se atiende cmd: hay que reiniciarlo, porque
+// perdió los ajustes (sin ATH1 no se entendería ninguna respuesta más).
+static void check_lost_during(const char *cmd)
+{
+    bench_start(&bench);
+    run_for(&bench.client, &bench.clock, 5000);
+    assert(bench.fake.resets == 1 && bench.cap.emitted > 0);
+    bench.fake.fail_cmd = cmd;
+    bench.fake.fail_times = 1;
+    run_for(&bench.client, &bench.clock, 90000);
+    assert(bench.fake.fail_times == 0);
+    assert(bench.fake.resets == 2);
+    unsigned emitted = bench.cap.emitted;
+    run_for(&bench.client, &bench.clock, 10000);
+    assert(bench.client.session.connected && bench.cap.emitted >= emitted + 9);
+}
+
+// Se pierde la conexión entre las máscaras: al volver, se leen todas.
+static void check_lost_during_masks(bool bus_error)
+{
+    bench_start(&bench);
+    bench.fake.fail_cmd = "0120";
+    bench.fake.fail_times = 1;
+    bench.fake.fail_with_bus_error = bus_error;
+    run_for(&bench.client, &bench.clock, 15000);
+    assert(bench.fake.resets == 2);
+    assert(bench.client.pids.complete && bench.cap.emitted >= 9);
+}
+
+// Si 01 20 falla siempre, se sigue con la lista incompleta en lugar de reconectar sin fin.
+static void check_masks_always_fail(void)
+{
+    bench_start(&bench);
+    bench.fake.fail_cmd = "0120";
+    bench.fake.fail_times = 1000;
+    bench.fake.fail_with_bus_error = true;
+    run_for(&bench.client, &bench.clock, 15000);
+    assert(bench.fake.resets == 2);
+    assert(bench.client.pids.known && !bench.client.pids.complete);
+    assert(bench.cap.emitted >= 9);
+}
+
 // Un adaptador con un nombre que trae control o saltos de línea no parte el registro.
 static void check_hostile_adapter_name(void)
 {
@@ -697,6 +760,13 @@ int main(void)
     check_stream();
     check_client();
     check_learned_protocol();
+    check_cancelled_slow_pid();
+    check_lost_during("0106"); // PID lento
+    check_lost_during("ATRV");
+    check_lost_during("03");
+    check_lost_during_masks(false);
+    check_lost_during_masks(true);
+    check_masks_always_fail();
     check_link_outage();
     check_outage_after_bus_error();
     check_probe_keeps_suspended();

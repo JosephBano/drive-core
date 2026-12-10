@@ -1,3 +1,4 @@
+#include "dtc_monitor.h"
 #include "sync_proto.h"
 
 #include <assert.h>
@@ -61,8 +62,23 @@ int main(void)
     status.supported_pids = &pids;
     assert(sync_format_status_json(&status, buf, sizeof buf) > 0);
     assert(strstr(buf, "],\"supported_pids\":[\"01\",\"0C\",\"21\",\"A6\"]}") != NULL);
-    // Con todos caben en 2 KB; si no caben, error.
-    static char large[2048];
+    // El peor caso cabe en SYNC_STATUS_JSON_MAX; si no cabe, error.
+    static char large[SYNC_STATUS_JSON_MAX];
+    sync_device_status_t worst = status;
+    static char many[DTC_MONITOR_MAX_CODES][6];
+    for (size_t i = 0; i < DTC_MONITOR_MAX_CODES; ++i) {
+        memcpy(many[i], "P0300", 6);
+    }
+    worst.device_id = "un-identificador-de-treinta-y-dos";
+    worst.firmware_version = "una-version-de-treinta-y-dos-car.";
+    worst.vin = "1D4GP00R55B123456";
+    worst.protocol = "iso14230-4-kwp-fast-aaaaaaaaaaaa";
+    worst.pending_trips = 4294967295u;
+    worst.sd_ok = worst.obd_reading = worst.gnss_fix = worst.audio_muted = false;
+    worst.active_dtcs = (const char (*)[6])many;
+    worst.active_dtc_count = DTC_MONITOR_MAX_CODES;
+    memset(&pids, 0xFF, sizeof pids);
+    assert(sync_format_status_json(&worst, large, sizeof large) > 0);
     memset(&pids, 0xFF, sizeof pids);
     assert(sync_format_status_json(&status, large, sizeof large) > 0);
     assert(strstr(large, "\"00\"") == NULL && strstr(large, "\"FF\"]}") != NULL);

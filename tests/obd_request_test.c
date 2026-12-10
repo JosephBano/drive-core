@@ -26,7 +26,9 @@ static size_t mock_request(void *context, uint8_t service, const uint8_t *data, 
     if (data_len > 0) {
         memcpy(mock->data, data, data_len);
     }
-    memcpy(response, mock->reply, mock->reply_len < capacity ? mock->reply_len : capacity);
+    if (mock->reply_len > 0) {
+        memcpy(response, mock->reply, mock->reply_len < capacity ? mock->reply_len : capacity);
+    }
     return mock->reply_len;
 }
 

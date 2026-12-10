@@ -201,6 +201,14 @@ static bool discover_pids(obd_client_t *client)
         return false; // Ctrl+C, quizá a mitad de las máscaras
     }
     if (status == OBD_OK) {
+        if (client->pids.complete) {
+            client->pids_retried = false;
+        } else if (elm327_session_lost(&client->session) && !client->pids_retried) {
+            // Se cortó entre las máscaras: se reconecta para leerlas todas. Una sola vez, por
+            // si ese bloque falla siempre.
+            client->pids_retried = true;
+            return false;
+        }
         client->pids_settled = true;
         log_pids(client);
         return true;
@@ -312,9 +320,14 @@ static bool sample_vehicle(obd_client_t *client, power_action_t action, uint32_t
             logf_line(client, "PID soportados: desconocidos; se piden todos.");
         }
     }
-    if (!ok && client->limiter.cancelled) {
-        return false; // se pidió terminar (Ctrl+C): no es un fallo del vehículo
+    if (client->limiter.cancelled) {
+        // Se pidió terminar (Ctrl+C): no es un fallo del vehículo. La muestra puede estar
+        // completa si se cortó en el PID lento.
+        return false;
     }
+    // Un PID lento que calla no estropea la muestra, pero el enlace caído no se puede pasar por
+    // alto. Tampoco si cayó en el ciclo anterior, al leer el voltaje o los DTC.
+    ok = ok && !elm327_session_lost(session);
     elm327_session_report(session, ok, now_ms(client));
     input.obd_tried = true;
     input.obd_ok = ok;
@@ -326,7 +339,8 @@ static bool sample_vehicle(obd_client_t *client, power_action_t action, uint32_t
 
     if (!ok) {
         logf_line(client, "Aviso: falló la lectura OBD-II (%s)%s",
-                  status_name(client->link.last_status),
+                  status_name(client->link.link_failed ? ELM327_ERR_LINK
+                                                       : client->link.last_status),
                   session->connected ? "." : "; se reconectará.");
         return false;
     }

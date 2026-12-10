@@ -23,7 +23,7 @@ int main(void)
     for (size_t i = 0; i < sizeof pids; ++i) {
         obd_pid_set_add(&supported, pids[i]);
     }
-    char buffer[512];
+    char buffer[SYNC_STATUS_JSON_MAX];
 
     for (int identified = 0; identified <= 1; ++identified) {
         if (identified) {

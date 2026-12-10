@@ -31,6 +31,12 @@ python -m pip install -r tests/requirements.txt
 make test test-contracts test-mobile PYTHON=python
 ```
 
+Si el sistema no deja instalar paquetes con pip (Arch, Debian), con [uv](https://docs.astral.sh/uv/):
+
+```sh
+make test test-contracts test-mobile PYTHON="uv run --with-requirements tests/requirements.txt python3"
+```
+
 La validación de contratos usa la telemetría v1 y v2 y el estado v1 que generan los serializadores
 C, además de las muestras de `tests/fixtures/`. `make simulate TELEMETRY_VERSION=2` emite v2 con
 GNSS simulado y DTC leídos por el servicio 03. El esquema SQLite se prueba en memoria con claves

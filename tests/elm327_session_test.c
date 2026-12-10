@@ -271,6 +271,7 @@ static void check_memory(void)
 
 int main(void)
 {
+    assert(elm327_session_lost(NULL)); // sin sesión no hay enlace
     check_backoff();
     check_lost_connection();
     check_identify();

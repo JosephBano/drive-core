@@ -42,7 +42,8 @@ typedef struct {
     void *context;
     // Estado que mantiene este módulo (inicializar a cero).
     bool searching;              // la próxima solicitud OBD puede tardar ELM327_TIMEOUT_SEARCH_MS
-    bool link_failed;            // el último intercambio no obtuvo respuesta
+    bool link_failed;            // algún intercambio quedó sin respuesta: hay que reiniciar el
+                                 // adaptador, que pudo perder sus ajustes (elm327_initialize)
     elm327_status_t last_status; // resultado de la última solicitud OBD
     char raw[ELM327_RESPONSE_SIZE]; // su respuesta; fuera de la pila (4 KB en el ESP8266)
 } elm327_link_t;

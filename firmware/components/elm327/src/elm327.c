@@ -74,7 +74,9 @@ static bool exchange_command(elm327_link_t *link, const char *command, char *res
     }
     bool ok = link->exchange(link->context, command, response, capacity, timeout_ms) &&
               memchr(response, '\0', capacity) && strchr(response, '>');
-    link->link_failed = !ok;
+    if (!ok) {
+        link->link_failed = true;
+    }
     return ok;
 }
 
@@ -95,6 +97,7 @@ bool elm327_initialize(elm327_link_t *link)
     if (!reset) {
         return false;
     }
+    link->link_failed = false;
 
     for (size_t i = 1; i < ELM327_INIT_COMMAND_COUNT; ++i) {
         char command[8];
