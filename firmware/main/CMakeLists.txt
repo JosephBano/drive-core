@@ -5,6 +5,7 @@ idf_component_register(
         device_config.c
         hal_buzzer_idf.c
         hal_oled_idf.c
+        hal_storage_idf.c
         power_ctrl.c
     PRIV_REQUIRES
         freertos
@@ -14,11 +15,14 @@ idf_component_register(
         device
         bt
         nvs_flash
+        fatfs
+        sdmmc
         esp_pm
         esp_timer
         esp_driver_i2c
         esp_driver_ledc
         esp_driver_gpio
+        esp_driver_spi
         esp_driver_uart
         log
 )

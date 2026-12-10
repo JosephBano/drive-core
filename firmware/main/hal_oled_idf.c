@@ -271,9 +271,9 @@ void hal_oled_render(const char *firmware_version, const hal_oled_status_t *stat
     memset(fb, 0, sizeof fb);
 
     char line[28];
-    snprintf(line, sizeof line, "DriveCore %-6.6s %s",
+    snprintf(line, sizeof line, "DriveCore %-5.5s %s",
              firmware_version ? firmware_version : "",
-             status->simulated ? "SIM" : (status->bt_connected ? "BT " : "---"));
+             status->sd_ready ? "SD:OK" : "SD:--");
     draw_text_page(0, 0, line, false);
     fill_page(1, 0x01);
 

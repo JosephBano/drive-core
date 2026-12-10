@@ -6,6 +6,7 @@
 #include "elm327_stream.h"
 #include "hal_buzzer_idf.h"
 #include "hal_oled_idf.h"
+#include "hal_storage_idf.h"
 #include "obd_client.h"
 #include "power_ctrl.h"
 #include "telemetry.h"
@@ -89,6 +90,7 @@ static void client_emit(void *ctx, const char *json)
 {
     (void)ctx;
     puts(json);
+    hal_storage_append_line(json);
 }
 
 static void print_status(void)
@@ -97,13 +99,14 @@ static void print_status(void)
     if (dev_cfg.has_mac) {
         device_config_format_mac(dev_cfg.mac, mac_text);
     }
-    printf("STATUS: mode=%s mac=%s bt=%s bt_sleep=%s power=%s oled=%s mute=%s heap=%lu\n",
+    printf("STATUS: mode=%s mac=%s bt=%s bt_sleep=%s power=%s oled=%s sd=%s mute=%s heap=%lu\n",
            dev_cfg.has_mac ? "BT_SPP" : "SIM",
            mac_text,
            bt_spp_stream_is_connected() ? "connected" : "disconnected",
            dev_cfg.bt_sleep ? "on" : "off",
            power_ctrl_is_sleeping() ? "SLEEP" : "ACTIVE",
            hal_oled_is_ready() ? "ok" : "missing",
+           hal_storage_is_ready() ? "ok" : "missing",
            hal_buzzer_is_muted() ? "yes" : "no",
            (unsigned long)esp_get_free_heap_size());
 }
@@ -174,6 +177,7 @@ static void run_simulated_loop(void)
         uint32_t now_ms = (uint32_t)pdTICKS_TO_MS(xTaskGetTickCount());
         if (telemetry_simulate_v2(step, now_ms, &sim_dtc, NULL, NULL, sim_line, sizeof sim_line)) {
             puts(sim_line);
+            hal_storage_append_line(sim_line);
         }
         hal_oled_render(FIRMWARE_VERSION, &oled_status);
         vTaskDelayUntil(&last_wake, pdMS_TO_TICKS(SAMPLE_INTERVAL_MS));
@@ -253,6 +257,7 @@ void app_main(void)
     power_ctrl_init();
     hal_buzzer_init();
     hal_oled_init(FIRMWARE_VERSION);
+    oled_status.sd_ready = hal_storage_init();
     hal_buzzer_play_startup();
 
     ESP_LOGI(TAG, "DriveCore ESP-IDF iniciado (RAM libre: %lu bytes)",
