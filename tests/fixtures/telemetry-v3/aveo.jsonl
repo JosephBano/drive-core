@@ -1,0 +1,3 @@
+{"type":"session","version":1,"trip_id":"trip-aveo","device_id":"drivecore-test","firmware":"0.4.0","vehicle":{"protocol":"iso14230-4-kwp-fast"},"catalog_version":1,"supported_pids":["01:0C","01:01","01:06"]}
+{"type":"sample","version":3,"sequence":0,"uptime_ms":1000,"params":{"engine.rpm":{"v":812.25,"src":"j1979"},"vehicle.battery_voltage":{"v":13.8,"src":"adapter"},"fuel.trim_short_bank1":{"v":-3.125,"src":"j1979"}},"gnss":{"valid":false},"dtcs":["P0118"]}
+{"type":"sample","version":3,"sequence":1,"uptime_ms":2000,"params":{"obd.monitor_status.mil":{"v":1,"src":"j1979"},"obd.monitor_status.dtc_count":{"v":1,"src":"j1979"}},"gnss":{"valid":false},"dtcs":["P0118"]}

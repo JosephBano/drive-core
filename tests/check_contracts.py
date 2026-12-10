@@ -1,33 +1,90 @@
 import argparse
 import json
 import sqlite3
+import sys
 from pathlib import Path
 
 from jsonschema import Draft202012Validator
 
 ROOT = Path(__file__).resolve().parents[1]
 
+sys.path.insert(0, str(ROOT / "tools"))
+from vehicle_db import catalog_files
 
-def validate_jsonl(contract, path):
-    schema = json.loads((ROOT / "contracts" / f"{contract}.schema.json").read_text())
+
+def load_validator(contract):
+    schema = json.loads((ROOT / "contracts" / f"{contract}.schema.json").read_text(encoding="utf-8"))
     Draft202012Validator.check_schema(schema)
-    validator = Draft202012Validator(schema)
-    lines = path.read_text().splitlines()
+    return Draft202012Validator(schema)
+
+
+def reject_constant(token):
+    raise ValueError(f"constante JSON inválida: {token}")
+
+
+def jsonl_records(path):
+    lines = path.read_text(encoding="utf-8").split("\n")
+    if lines[-1] == "":
+        lines.pop()
     if not lines:
         raise SystemExit(f"{path}: se esperaba al menos un documento JSON")
 
     for number, line in enumerate(lines, 1):
         try:
-            document = json.loads(line)
+            document = json.loads(line, parse_constant=reject_constant)
         except ValueError as error:
             raise SystemExit(f"{path}:{number}: {error}") from error
+        yield number, document
+
+
+def validate_jsonl(contract, path):
+    validator = load_validator(contract)
+    for number, document in jsonl_records(path):
         error = next(validator.iter_errors(document), None)
         if error is not None:
             raise SystemExit(f"{path}:{number} ({contract} {error.json_path}): {error.message}")
 
 
+def catalog_param_ids():
+    ids = set()
+    for path in catalog_files():
+        catalog = json.loads(path.read_text(encoding="utf-8"))
+        for section in ("query", "broadcast"):
+            for entry in catalog.get(section, []):
+                if entry.get("decode") == "bitfield":
+                    ids.update(f"{entry['id']}.{field['key']}" for field in entry["fields"])
+                else:
+                    ids.add(entry["id"])
+    return ids
+
+
+def validate_trip(path, sessions, samples, ids):
+    for number, record in jsonl_records(path):
+        validator = sessions if number == 1 else samples
+        error = next(validator.iter_errors(record), None)
+        if error is not None:
+            raise SystemExit(f"{path}:{number} ({error.json_path}): {error.message}")
+        unknown = record.get("params", {}).keys() - ids
+        if unknown:
+            raise SystemExit(f"{path}:{number}: IDs ausentes de vehicle-db: {sorted(unknown)}")
+    if number < 2:
+        raise SystemExit(f"{path}: falta una muestra")
+
+
+def validate_v3_trips():
+    sessions = load_validator("session-v1")
+    samples = load_validator("telemetry-v3")
+    ids = catalog_param_ids()
+    paths = sorted((ROOT / "tests/fixtures/telemetry-v3").glob("*.jsonl"))
+    missing = {"aveo", "can", "racer"} - {path.stem for path in paths}
+    if missing:
+        raise SystemExit(f"Faltan viajes de prueba: {sorted(missing)}")
+    for path in paths:
+        validate_trip(path, sessions, samples, ids)
+
+
 def validate_sqlite():
-    schema = (ROOT / "mobile/src/storage/schema.sql").read_text()
+    schema = (ROOT / "mobile/src/storage/schema.sql").read_text(encoding="utf-8")
     with sqlite3.connect(":memory:") as db:
         db.execute("PRAGMA foreign_keys = ON")
         # La inicialización se puede repetir al reabrir la app.
@@ -74,6 +131,7 @@ def main():
     validate_jsonl("telemetry-v2", args.telemetry_v2)
     validate_jsonl("telemetry-v2", ROOT / "tests/fixtures/telemetry-v2.jsonl")
     validate_jsonl("sync-status-v1", args.sync_status_v1)
+    validate_v3_trips()
     validate_sqlite()
     print("Contratos JSON y esquema SQLite verificados")
 

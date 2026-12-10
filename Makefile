@@ -23,6 +23,7 @@ test-contracts: host
 	$(BIN)/simulate_status > $(BIN)/contract-sync-status.jsonl
 	$(PYTHON) tests/check_contracts.py $(BIN)/contract-telemetry.jsonl \
 		$(BIN)/contract-telemetry-v2.jsonl $(BIN)/contract-sync-status.jsonl
+	$(PYTHON) tests/test_contracts_v3.py
 	$(PYTHON) tools/vehicle_db.py check
 	$(PYTHON) tests/check_vehicle_db.py
 

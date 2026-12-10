@@ -1,6 +1,6 @@
-# Propuesta: contrato de telemetría v3
+# Contrato de telemetría v3
 
-**Estado:** propuesta. El esquema definitivo se crea en el issue de M2 ([roadmap.md](roadmap.md)).
+Los esquemas de referencia son [session-v1](../contracts/session-v1.schema.json) y [telemetry-v3](../contracts/telemetry-v3.schema.json).
 
 ## Problema
 
@@ -10,7 +10,7 @@ El contrato v2 tiene campos fijos (`rpm`, `speed_kmh`, `coolant_c` y el opcional
 - No se puede expresar que un mismo valor venga de fuentes distintas según el vehículo: el servicio 01 en el Aveo, J1979-2 en un vehículo nuevo o un perfil ampliado en la RAV4.
 - No identifica el vehículo, el protocolo ni el perfil con que se obtuvo la muestra.
 
-## Diseño propuesto
+## Formato del viaje
 
 Hay dos tipos de registro en el mismo JSONL del viaje. El primero de cada viaje es una **sesión**; los siguientes son **muestras**.
 
@@ -28,14 +28,18 @@ Hay dos tipos de registro en el mismo JSONL del viaje. El primero de cada viaje 
     "protocol": "iso14230-4-kwp-fast",
     "profile": { "id": "chevrolet/aveo-family-2014", "version": 1 }
   },
-  "catalog_version": 3,
+  "catalog_version": 1,
   "supported_pids": ["01:0C", "01:0D", "01:05", "01:04"]
 }
 ```
 
 - `vin` es opcional: el Racer o un vehículo sin servicio 09 no lo tienen. Es dato personal: no sale del teléfono hacia servicios externos.
 - `protocol` usa los mismos identificadores que `sync-status-v1` (`elm327_protocol_id()` en el firmware).
-- `profile` es opcional: sin perfil solo se usan parámetros estándar.
+- `trip_id` admite hasta 31 caracteres ASCII de letras, dígitos, punto, guion y guion bajo. Los segmentos de ruta `.` y `..` están reservados.
+- `catalog_version` identifica la revisión del conjunto de definiciones que se incorporó al firmware. La revisión inicial es 1 y se mantiene en [CATALOG_VERSION](../vehicle-db/CATALOG_VERSION). Se incrementa cuando cambian las definiciones publicadas. El campo `version` de cada archivo de parámetros identifica el formato de ese archivo.
+- `supported_pids` usa hexadecimal en mayúsculas: `SS:PP` para PIDs de un byte y `22:DDDD` para DIDs de dos bytes (por ejemplo, `22:F40C`). Las máscaras de disponibilidad del servicio 01 (00, 20, …, E0) se excluyen. Si el descubrimiento no obtuvo respuesta se omite la propiedad. Una lista vacía indica que se conoce la ausencia de identificadores.
+- En modo solo GNSS se omite `protocol`, se envía `supported_pids: []` y las muestras llevan `params: {}`.
+- `profile` es opcional: su ID tiene hasta 64 caracteres y sigue la forma `marca/modelo-año`, con letras ASCII minúsculas, dígitos y guiones.
 
 ### Registro de muestra (`telemetry-v3`)
 
@@ -59,11 +63,13 @@ Hay dos tipos de registro en el mismo JSONL del viaje. El primero de cada viaje 
 ### Reglas
 
 - **ID estable por parámetro**, con el patrón `^[a-z]+(\.[a-z0-9_]+)+$` (`engine.rpm`, `transmission.temp`, `wheel.speed_fl`). Un ID nunca cambia de significado ni de unidad.
+- Para una definición `bitfield`, cada campo se publica como `<id>.<campo>`, por ejemplo `obd.monitor_status.mil` y `obd.monitor_status.dtc_count`. El ID padre identifica el grupo. Las banderas de un bit se transmiten como los números 0 y 1 y los campos más anchos como enteros sin signo.
+- Con fix GNSS, `lat` y `lon` son obligatorios y `speed_kmh` es opcional. Sin fix se transmite únicamente `{"valid": false}`. Cada código aparece a lo sumo una vez en `dtcs` por muestra.
 - **La unidad la fija el catálogo**, no la muestra, para ahorrar bytes. `vehicle-db/standards/` define `engine.rpm` en `rpm` y `engine.coolant_temp` en `°C`. Unidades canónicas: rpm, km/h, °C, kPa, V, %, g/s, grados, s.
 - **`src`** indica la fuente: `sim`, `j1979`, `j1979-2`, `enhanced`, `adapter` (lecturas del propio adaptador, como `ATRV`), `can-broadcast` o `aldl`. Sirve para depurar y para la confianza del dato, pero los consumidores deben poder ignorarlo.
 - **Ausencia en lugar de `null`:** si un parámetro no se pudo leer en esa muestra, no aparece.
 - `uptime_ms` es el tiempo monotónico desde el arranque. La hora absoluta sale del GNSS o del teléfono al sincronizar.
-- `additionalProperties: false` en el sobre de la muestra; `params` admite cualquier ID que cumpla el patrón.
+- `additionalProperties: false` en el sobre de la muestra; `params` admite IDs escalares del catálogo que cumplan el patrón.
 
 ## Compatibilidad y migración
 
@@ -89,7 +95,7 @@ Hay dos tipos de registro en el mismo JSONL del viaje. El primero de cada viaje 
 
 Una muestra con 4 parámetros ocupa unos 250 bytes, frente a unos 150 en v2. A 1 muestra/s son unos 0,9 MB por hora en la microSD, aceptable. Si llegara a ser un problema, se evaluará una variante compacta (CBOR o claves numéricas del catálogo) sin cambiar el modelo.
 
-## Preguntas abiertas
+## Calidad de lectura y DTC
 
-- ¿Vale la pena incluir la calidad del dato (p. ej. `"stale": true` si el valor viene de una lectura anterior)?
-- ¿Los DTC deben tener su propio registro (`type: "dtc"`) con el servicio de origen (03/07/0A)?
+- Cada muestra incluye solo lecturas obtenidas en ese ciclo. Una lectura fallida se omite, por lo que no se necesita un indicador `stale`.
+- Los códigos de diagnóstico se conservan en `dtcs` dentro de la muestra. Esta versión registra el código y no distingue el servicio de origen (03/07/0A).

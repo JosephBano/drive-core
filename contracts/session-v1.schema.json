@@ -1,0 +1,102 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Sesión de viaje DriveCore v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "type",
+    "version",
+    "trip_id",
+    "device_id",
+    "firmware",
+    "vehicle",
+    "catalog_version"
+  ],
+  "properties": {
+    "type": {
+      "const": "session"
+    },
+    "version": {
+      "const": 1
+    },
+    "trip_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 31,
+      "pattern": "^(?!\\.{1,2}$)[A-Za-z0-9._-]+(?![\\s\\S])"
+    },
+    "device_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64
+    },
+    "firmware": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 32
+    },
+    "vehicle": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "vin": {
+          "description": "VIN (ISO 3779) leído por el servicio 09 02. Ausente si el vehículo no lo informa. Dato personal.",
+          "type": "string",
+          "pattern": "^[A-HJ-NPR-Z0-9]{17}$"
+        },
+        "protocol": {
+          "enum": [
+            "sae-j1850-pwm",
+            "sae-j1850-vpw",
+            "iso9141-2",
+            "iso14230-4-kwp-5baud",
+            "iso14230-4-kwp-fast",
+            "iso15765-4-can-11-500",
+            "iso15765-4-can-29-500",
+            "iso15765-4-can-11-250",
+            "iso15765-4-can-29-250",
+            "sae-j1939",
+            "user1-can",
+            "user2-can"
+          ],
+          "description": "Identificador del protocolo detectado por el adaptador, como en sync-status-v1. Se omite si se desconoce."
+        },
+        "profile": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "id",
+            "version"
+          ],
+          "properties": {
+            "id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64,
+              "pattern": "^[a-z0-9-]+/[a-z0-9-]+(?![\\s\\S])"
+            },
+            "version": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          "description": "Perfil de vehicle-db aplicado a este viaje, identificado por marca/modelo y revisión."
+        }
+      }
+    },
+    "catalog_version": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "Revisión del conjunto de definiciones incorporado en el firmware, tomada de vehicle-db/CATALOG_VERSION al compilar."
+    },
+    "supported_pids": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "pattern": "^(?!01:[02468ACE]0)(?:22:[0-9A-F]{4}|(?!22)[0-9A-F]{2}:[0-9A-F]{2})(?![\\s\\S])"
+      },
+      "description": "Identificadores de datos en hexadecimal: SS:PP para PIDs y 22:DDDD para DIDs. Se excluyen las máscaras de disponibilidad del servicio 01. Ausente si se desconoce el soporte, vacío si se sabe que no hay identificadores."
+    }
+  }
+}
