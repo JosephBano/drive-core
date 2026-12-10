@@ -1,0 +1,34 @@
+name: Feature
+description: Proponer una nueva capacidad o mejora en DriveCore
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: objetivo
+    attributes:
+      label: Objetivo
+      description: Qué se quiere lograr y por qué aporta valor al proyecto.
+    validations:
+      required: true
+  - type: textarea
+    id: criterios
+    attributes:
+      label: Criterios de aceptación
+      description: Condiciones verificables para considerar terminado el issue.
+      value: |
+        - [ ]
+        - [ ]
+    validations:
+      required: true
+  - type: textarea
+    id: fuera_de_alcance
+    attributes:
+      label: Fuera de alcance
+      description: Qué NO entra en este issue para mantener el PR acotado.
+  - type: textarea
+    id: notas
+    attributes:
+      label: Notas técnicas
+      value: |
+        - Rama sugerida: `feature/<id>-slug`
+        - Depende de:
+        - Impacto en `docs/seguridad.md` o contratos:

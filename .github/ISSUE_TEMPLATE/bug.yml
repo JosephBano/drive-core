@@ -1,0 +1,47 @@
+name: Bug
+description: Reportar un fallo o comportamiento incorrecto
+labels: ["bug"]
+body:
+  - type: textarea
+    id: sintoma
+    attributes:
+      label: Síntoma
+      description: Qué falla y en qué componente ocurre (firmware, vehicle-db, contracts, mobile, tools).
+    validations:
+      required: true
+  - type: textarea
+    id: reproduccion
+    attributes:
+      label: Pasos para reproducir
+      value: |
+        1.
+        2.
+        3.
+    validations:
+      required: true
+  - type: textarea
+    id: esperado_actual
+    attributes:
+      label: Esperado vs actual
+      value: |
+        - **Esperado:**
+        - **Actual:**
+    validations:
+      required: true
+  - type: textarea
+    id: criterios
+    attributes:
+      label: Criterios de aceptación
+      value: |
+        - [ ] El fallo queda corregido siguiendo los pasos anteriores
+        - [ ] Existe una prueba de regresión automatizada en `tests/` o `mobile/tests/`
+        - [ ] Rama sugerida: `bugfix/<id>-slug`
+    validations:
+      required: true
+  - type: checkboxes
+    id: privacidad
+    attributes:
+      label: Privacidad
+      options:
+        - label: Confirmado que los logs/ejemplos adjuntos no incluyen VINs reales ni direcciones MAC reales.
+          required: true

@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Roadmap técnico
+    url: https://github.com/JosephBano/drive-core/blob/main/docs/roadmap.md
+    about: Consulta los milestones activos y el orden de implementación.
+  - name: Límites de seguridad automotriz
+    url: https://github.com/JosephBano/drive-core/blob/main/docs/seguridad.md
+    about: Revisa qué está permitido y qué queda fuera de alcance antes de abrir un issue.

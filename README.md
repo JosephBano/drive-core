@@ -144,4 +144,8 @@ firmware/
   se agrega a la lista de `tests/CMakeLists.txt`.
 - Los nombres de archivo no se repiten: los sketches copian todos los componentes a una carpeta.
 
+## Contribución y versiones
+
+Revisa [CONTRIBUTING.md](CONTRIBUTING.md) para el flujo de ramas, Conventional Commits, validaciones de CI y cortes de versión, y [CHANGELOG.md](CHANGELOG.md) para el historial de cambios.
+
 Licencia [MIT](LICENSE).
