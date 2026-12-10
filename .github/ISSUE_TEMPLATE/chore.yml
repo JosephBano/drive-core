@@ -1,0 +1,27 @@
+name: Chore / Deuda técnica
+description: CI, dependencias, documentación, refactorización o mantenimiento
+labels: ["tech-debt"]
+body:
+  - type: textarea
+    id: trabajo
+    attributes:
+      label: Qué hay que hacer
+      description: Describe la tarea de mantenimiento, CI, documentación o refactorización.
+    validations:
+      required: true
+  - type: textarea
+    id: motivo
+    attributes:
+      label: Por qué ahora
+      description: Deuda que bloquea el siguiente milestone, seguridad, limpieza o actualización.
+    validations:
+      required: true
+  - type: textarea
+    id: criterios
+    attributes:
+      label: Criterios de aceptación
+      value: |
+        - [ ] CI en verde sin regresión de comportamiento
+        - [ ] Rama sugerida: `chore/<id>-slug`
+    validations:
+      required: true

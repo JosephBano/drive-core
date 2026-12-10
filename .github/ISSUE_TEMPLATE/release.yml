@@ -1,0 +1,33 @@
+name: Release
+description: Preparar un corte de versión (release/X.Y → vX.Y.0)
+labels: ["documentation"]
+body:
+  - type: input
+    id: version
+    attributes:
+      label: Versión objetivo
+      placeholder: "v0.1.0"
+    validations:
+      required: true
+  - type: textarea
+    id: contenido
+    attributes:
+      label: Contenido del corte
+      description: Resumen de issues y PRs que entran en esta versión.
+      value: |
+        -
+    validations:
+      required: true
+  - type: textarea
+    id: checklist
+    attributes:
+      label: Checklist de corte
+      value: |
+        - [ ] Todos los PRs planificados para el milestone están fusionados en `main`
+        - [ ] Rama `release/X.Y` creada desde `main`
+        - [ ] `CHANGELOG.md` actualizado con `## [X.Y.0] - AAAA-MM-DD` como primera entrada numérica
+        - [ ] CI completo en verde (incluyendo ESP-IDF, Gitleaks y SonarQube Cloud)
+        - [ ] Tag `vX.Y.0` y GitHub Release verificados tras el merge
+        - [ ] Milestone cerrado si corresponde
+    validations:
+      required: true

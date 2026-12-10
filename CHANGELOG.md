@@ -1,0 +1,17 @@
+# Changelog
+
+Todos los cambios notables de **DriveCore** se documentan en este archivo.
+
+El formato se basa en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/)
+y este proyecto sigue [Versionado Semántico](https://semver.org/lang/es/).
+
+## [Unreleased]
+
+### Añadido
+- Política de servicios OBD permitidos y limitador de cadencia en transporte (`firmware/components/obd`).
+- Arquitectura de firmware por componentes ESP-IDF con dependencias declaradas (`obd`, `elm327`, `telemetry`, `device`).
+- Desacople del ciclo del dispositivo respecto al adaptador ELM327 mediante `vehicle_adapter_t`.
+- Catálogo de parámetros en `vehicle-db/` con generación de tabla C y descubrimiento de PIDs soportados (SAE J1979).
+- Esquemas JSON para `telemetry-v1`, `telemetry-v2`, `telemetry-v3`, `session-v1` y `sync-status-v1` con validación automatizada.
+- Cliente de sincronización reanudable y esquema SQLite offline-first en `mobile/`.
+- Guía de contribución (`CONTRIBUTING.md`), plantillas de issues/PR, escaneo de secretos con Gitleaks, sanitizers (ASan/UBSan), análisis estático (`cppcheck`, `ruff`), SonarQube Cloud y flujo automático de versionado en GitHub Releases.

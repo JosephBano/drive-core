@@ -1,0 +1,15 @@
+# Configuración de Gitleaks para DriveCore.
+#
+# El job `secrets` del CI escanea el historial completo de git usando este archivo.
+# Cualquier falso positivo debe justificarse aquí por escrito, uno por uno.
+
+title = "DriveCore Gitleaks config"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Fixtures de prueba y ejemplos documentados sin credenciales reales"
+paths = [
+  '''^tests/fixtures/''',
+]

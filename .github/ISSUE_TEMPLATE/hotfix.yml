@@ -1,0 +1,29 @@
+name: Hotfix
+description: Corrección urgente sobre una versión ya etiquetada (genera tag vX.Y.Z)
+labels: ["bug"]
+body:
+  - type: textarea
+    id: impacto
+    attributes:
+      label: Impacto
+      description: Qué versión publicada está afectada y cuál es la severidad.
+    validations:
+      required: true
+  - type: textarea
+    id: causa
+    attributes:
+      label: Causa raíz
+      description: Qué provocó el defecto.
+    validations:
+      required: true
+  - type: textarea
+    id: checklist
+    attributes:
+      label: Plan de corrección y parche
+      value: |
+        - Rama: `hotfix/<id>-slug` (apunta a `main`)
+        - [ ] Prueba de regresión añadida e indicada en el PR
+        - [ ] Entrada `## [X.Y.Z] - AAAA-MM-DD` añadida al inicio de `CHANGELOG.md`
+        - [ ] Tag `vX.Y.Z` y GitHub Release generados automáticamente al fusionar
+    validations:
+      required: true

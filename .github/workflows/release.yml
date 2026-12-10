@@ -1,0 +1,115 @@
+name: Release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      branch:
+        description: "Rama de origen a validar (ej. release/0.1 o hotfix/12-fix)"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+  pull-requests: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Tag and publish GitHub Release
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Detect merged release or hotfix PR
+        id: detect
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          EVENT_NAME: ${{ github.event_name }}
+          MANUAL_BRANCH: ${{ inputs.branch }}
+        run: |
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            echo "should_release=true" >> "$GITHUB_OUTPUT"
+            echo "branch=${MANUAL_BRANCH:-manual}" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          BRANCH="$(gh api "repos/${GITHUB_REPOSITORY}/commits/${GITHUB_SHA}/pulls" \
+            --jq '[.[] | select(.merged_at != null and .base.ref == "main" and (.head.ref | test("^(release/[0-9]+\\.[0-9]+|hotfix/[0-9]+-[a-z0-9._-]+)$")))][0].head.ref // empty')"
+
+          if [ -z "$BRANCH" ]; then
+            echo "El commit ${GITHUB_SHA} no proviene de un PR fusionado desde release/* o hotfix/*; sin corte de versión."
+            echo "should_release=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          echo "PR de versión detectado desde '${BRANCH}'."
+          echo "should_release=true" >> "$GITHUB_OUTPUT"
+          echo "branch=${BRANCH}" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-python@v7
+        if: steps.detect.outputs.should_release == 'true'
+        with:
+          python-version: "3.12"
+
+      - name: Validate CHANGELOG.md and extract release version
+        id: meta
+        if: steps.detect.outputs.should_release == 'true'
+        run: |
+          python3 .github/scripts/changelog_release.py \
+            --branch "${{ steps.detect.outputs.branch }}" \
+            --notes-out build/release-notes.md \
+            --allow-existing-tag
+
+      - name: Build ESP32 firmware for release package
+        if: steps.detect.outputs.should_release == 'true' && steps.meta.outputs.already_exists != 'true'
+        run: |
+          docker run --rm \
+            --volume "$GITHUB_WORKSPACE:/project" \
+            --workdir /project/firmware \
+            --env IDF_GIT_SAFE_DIR=/project \
+            espressif/idf:v5.5.4 \
+            bash -e -c 'idf.py set-target esp32 && idf.py build'
+          python3 tests/check_wokwi.py firmware
+
+      - name: Package firmware artifacts and SHA256SUMS
+        if: steps.detect.outputs.should_release == 'true' && steps.meta.outputs.already_exists != 'true'
+        env:
+          TAG: ${{ steps.meta.outputs.tag }}
+        run: |
+          mkdir -p dist "build/pkg/firmware/build/bootloader" "build/pkg/firmware/build/partition_table"
+          cp firmware/wokwi.toml "build/pkg/firmware/"
+          cp firmware/build/drivecore.bin \
+             firmware/build/drivecore.elf \
+             firmware/build/flasher_args.json \
+             "build/pkg/firmware/build/"
+          cp firmware/build/bootloader/bootloader.bin "build/pkg/firmware/build/bootloader/"
+          cp firmware/build/partition_table/partition-table.bin "build/pkg/firmware/build/partition_table/"
+          tar -czf "dist/drivecore-esp32-${TAG}.tar.gz" -C build/pkg firmware
+          (cd dist && sha256sum "drivecore-esp32-${TAG}.tar.gz" > SHA256SUMS)
+          cat dist/SHA256SUMS
+
+      - name: Create annotated tag and publish GitHub Release
+        if: steps.detect.outputs.should_release == 'true' && steps.meta.outputs.already_exists != 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.meta.outputs.tag }}
+          VERSION: ${{ steps.meta.outputs.version }}
+          SOURCE_BRANCH: ${{ steps.detect.outputs.branch }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -a "$TAG" "$GITHUB_SHA" -m "Release $TAG ($SOURCE_BRANCH)"
+          git push origin "refs/tags/$TAG"
+          gh release create "$TAG" \
+            "dist/drivecore-esp32-${TAG}.tar.gz" \
+            "dist/SHA256SUMS" \
+            --title "DriveCore ${TAG}" \
+            --notes-file build/release-notes.md \
+            --verify-tag

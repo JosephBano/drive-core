@@ -1,8 +1,12 @@
-# Artefactos de compilación y simulación local
+# Artefactos de compilación, cobertura y simulación local
 build/
+dist/
 firmware/build/
 firmware/sdkconfig
 firmware/sdkconfig.old
+.coverage
+.coverage.*
+gitleaks.sarif
 
 # Capturas locales en la raíz (pueden contener datos del vehículo)
 /*.jsonl
