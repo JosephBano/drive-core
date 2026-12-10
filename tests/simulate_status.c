@@ -1,4 +1,4 @@
-#include "elm327.h"
+#include "obd.h"
 #include "sync_proto.h"
 
 #include <stdio.h>
@@ -30,7 +30,7 @@ int main(void)
             status.obd_reading = true;
             status.vin = "1D4GP00R55B123456";
             status.supported_pids = &supported;
-            status.protocol = elm327_protocol_id(ELM327_PROTOCOL_ISO14230_4_KWP_FAST);
+            status.protocol = obd_protocol_id(OBD_PROTOCOL_ISO14230_4_KWP_FAST);
         }
         if (sync_format_status_json(&status, buffer, sizeof buffer) < 0 || puts(buffer) == EOF) {
             return 1;

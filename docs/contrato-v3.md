@@ -34,7 +34,7 @@ Hay dos tipos de registro en el mismo JSONL del viaje. El primero de cada viaje 
 ```
 
 - `vin` es opcional: el Racer o un vehículo sin servicio 09 no lo tienen. Es dato personal: no sale del teléfono hacia servicios externos.
-- `protocol` usa los mismos identificadores que `sync-status-v1` (`elm327_protocol_id()` en el firmware).
+- `protocol` usa los mismos identificadores que `sync-status-v1` (`obd_protocol_id()` en el firmware).
 - `trip_id` admite hasta 31 caracteres ASCII de letras, dígitos, punto, guion y guion bajo. Los segmentos de ruta `.` y `..` están reservados.
 - `catalog_version` identifica la revisión del conjunto de definiciones que se incorporó al firmware. La revisión inicial es 1 y se mantiene en [CATALOG_VERSION](../vehicle-db/CATALOG_VERSION). Se incrementa cuando cambian las definiciones publicadas. El campo `version` de cada archivo de parámetros identifica el formato de ese archivo.
 - `supported_pids` usa hexadecimal en mayúsculas: `SS:PP` para PIDs de un byte y `22:DDDD` para DIDs de dos bytes (por ejemplo, `22:F40C`). Las máscaras de disponibilidad del servicio 01 (00, 20, …, E0) se excluyen. Si el descubrimiento no obtuvo respuesta se omite la propiedad. Una lista vacía indica que se conoce la ausencia de identificadores.

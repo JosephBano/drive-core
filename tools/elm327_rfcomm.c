@@ -1,6 +1,6 @@
 #define _POSIX_C_SOURCE 200809L
 
-#include "elm327.h"
+#include "elm327_adapter.h"
 #include "obd_client.h"
 #include "protocol_memory.h"
 
@@ -467,13 +467,15 @@ int main(int argc, char **argv)
     protocol_memory_t memory;
     load_protocol_memory(protocol_file, &memory);
     static obd_client_t client;
+    static elm327_adapter_t elm;
     const obd_client_config_t config = {(uint32_t)interval_ms, (uint32_t)dtc_interval_ms,
                                         verbose};
     const obd_clock_t clock = {clock_now, clock_sleep, NULL};
     const obd_client_io_t io = {log_line, emit_line,
                                 protocol_file ? save_protocol_memory : NULL,
                                 (void *)protocol_file};
-    if (!obd_client_init(&client, &config, rfcomm_exchange, &ctx, clock, io, &memory)) {
+    vehicle_adapter_t adapter = elm327_adapter_init(&elm, rfcomm_exchange, &ctx);
+    if (!obd_client_init(&client, &config, adapter, clock, io, &memory)) {
         fprintf(stderr, "Error: configuración inválida.\n");
         return 2;
     }

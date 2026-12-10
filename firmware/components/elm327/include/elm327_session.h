@@ -15,19 +15,19 @@
 
 typedef struct {
     elm327_link_t *link;
-    elm327_protocol_t preferred; // aprendido; UNKNOWN = búsqueda automática (ATSP0)
+    obd_protocol_t preferred; // aprendido; UNKNOWN = búsqueda automática (ATSP0)
     uint32_t backoff_base_ms;
     uint32_t backoff_max_ms;
     bool connected;
     unsigned failures;    // fallos de conexión seguidos desde la última muestra correcta
     uint32_t retry_at_ms; // no se toca el enlace antes de esta hora
     bool identified;
-    elm327_protocol_t protocol;   // detectado con ATDPN
+    obd_protocol_t protocol;   // detectado con ATDPN
     char vin[OBD_VIN_LENGTH + 1]; // "" si el vehículo no lo informa
 } elm327_session_t;
 
 void elm327_session_init(elm327_session_t *session, elm327_link_t *link,
-                         elm327_protocol_t preferred, uint32_t backoff_base_ms,
+                         obd_protocol_t preferred, uint32_t backoff_base_ms,
                          uint32_t backoff_max_ms);
 
 // Espera tras el fallo actual: base · 2^(fallos-1), con tope en backoff_max_ms.

@@ -22,6 +22,7 @@
 
 extern "C" {
 #include "alerts.h"
+#include "elm327_adapter.h"
 #include "elm327_stream.h"
 #include "obd_client.h"
 }
@@ -188,6 +189,7 @@ static void emit_line(void *, const char *json)
 
 static elm327_stream_t stream = {stream_connect, stream_write, stream_read, now_ms, nullptr};
 static obd_client_t client;
+static elm327_adapter_t elm;
 static bool ready = false;
 static hal_oled::Status status{};
 
@@ -223,9 +225,10 @@ static void check_mute()
 // Pantalla y alertas con el estado del cliente tras cada ciclo.
 static void update_status(bool emitted)
 {
-    const elm327_session_t &session = client.session;
     status.mobile_state = hal_oled::MobileState::Offline;
-    status.protocol_label = session.identified ? elm327_protocol_label(session.protocol) : nullptr;
+    status.protocol_label = client.identified && client.identity.protocol != OBD_PROTOCOL_UNKNOWN
+                                ? obd_protocol_label(client.identity.protocol)
+                                : nullptr;
     status.sleeping = client.power.state == POWER_SLEEP;
     status.engine_off_suspected = client.power.state == POWER_SUSPECT_OFF;
     if (emitted) {
@@ -237,7 +240,7 @@ static void update_status(bool emitted)
                                        client.dtc.stored.count > 0 ? client.dtc.stored.codes[0]
                                                                    : nullptr);
         hal_audio::update_alert(status.alert.active, status.audio_muted);
-    } else if (!session.connected || client.power.state != POWER_ACTIVE) {
+    } else if (!client.connected || client.power.state != POWER_ACTIVE) {
         // Sin lecturas no hay alerta vigente: la pantalla no debe seguir mostrándola.
         status.obd_reading = false;
         status.alert = alert_t{};
@@ -259,8 +262,8 @@ void setup()
     const obd_clock_t clock = {now_ms, sleep_ms, nullptr};
     // Sin memoria persistente: el protocolo aprendido dura hasta el siguiente reinicio.
     const obd_client_io_t io = {log_line, emit_line, nullptr, nullptr};
-    ready = obd_client_init(&client, &config, elm327_stream_exchange, &stream, clock, io,
-                            nullptr);
+    const vehicle_adapter_t adapter = elm327_adapter_init(&elm, elm327_stream_exchange, &stream);
+    ready = obd_client_init(&client, &config, adapter, clock, io, nullptr);
     log_line(nullptr, ready ? "DriveCore: puente de banco listo" : "DriveCore: error al iniciar");
 #if defined(ESP8266) || defined(ESP32)
     char heap[48];

@@ -10,7 +10,7 @@ static bool reached(uint32_t now_ms, uint32_t at_ms)
 
 bool power_monitor_init(power_monitor_t *monitor, const power_config_t *config)
 {
-    if (!monitor || !config || config->silent_samples == 0 || config->voltage_probe_ms == 0 ||
+    if (!monitor || !config || config->silent_samples == 0 ||
         !(config->wake_voltage_v > config->off_voltage_v) || !(config->wake_rise_v > 0.0)) {
         return false;
     }
@@ -51,7 +51,7 @@ static bool voltage_jump(power_monitor_t *monitor, double volts)
         for (unsigned i = 1; i < monitor->window_count; ++i) {
             low = monitor->window_v[i] < low ? monitor->window_v[i] : low;
         }
-        // Margen por el redondeo de ATRV a 0,1 V.
+        // Margen por el redondeo de las lecturas de voltaje a 0,1 V.
         jump = volts - low >= monitor->config.wake_rise_v - 1e-6;
     }
     if (monitor->window_count == POWER_RISE_WINDOW) {
@@ -73,7 +73,7 @@ power_action_t power_monitor_next(power_monitor_t *monitor, uint32_t now_ms)
         return POWER_ACTION_SAMPLE;
     }
     const power_config_t *c = &monitor->config;
-    if (reached(now_ms, monitor->next_voltage_probe_ms)) {
+    if (c->voltage_probe_ms > 0 && reached(now_ms, monitor->next_voltage_probe_ms)) {
         monitor->next_voltage_probe_ms = now_ms + c->voltage_probe_ms;
         return POWER_ACTION_PROBE_VOLTAGE;
     }
@@ -90,7 +90,7 @@ power_action_t power_monitor_next(power_monitor_t *monitor, uint32_t now_ms)
     return POWER_ACTION_WAIT;
 }
 
-// Periodo del ATRV de reposo tras `misses` lecturas seguidas sin respuesta.
+// Periodo del sondeo de voltaje en reposo tras `misses` lecturas seguidas sin respuesta.
 static uint32_t voltage_probe_wait(const power_config_t *c, unsigned misses)
 {
     uint32_t wait = c->voltage_probe_ms;

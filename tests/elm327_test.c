@@ -216,39 +216,28 @@ static void check_vin(void)
 static void check_protocol(void)
 {
     // ATDPN: "A" indica que se detectó en modo automático.
-    assert(elm327_parse_protocol("A5\r\r>") == ELM327_PROTOCOL_ISO14230_4_KWP_FAST);
-    assert(elm327_parse_protocol("6\r>") == ELM327_PROTOCOL_ISO15765_4_CAN_11_500);
-    assert(elm327_parse_protocol("ATDPN\rA3\r>") == ELM327_PROTOCOL_ISO9141_2);
-    assert(elm327_parse_protocol("AC\r>") == ELM327_PROTOCOL_USER2_CAN);
-    assert(elm327_parse_protocol("A0\r>") == ELM327_PROTOCOL_UNKNOWN);
-    assert(elm327_parse_protocol("?\r>") == ELM327_PROTOCOL_UNKNOWN);
-    assert(elm327_parse_protocol("AD\r>") == ELM327_PROTOCOL_UNKNOWN);
-    assert(elm327_parse_protocol(NULL) == ELM327_PROTOCOL_UNKNOWN);
-
-    assert(strcmp(elm327_protocol_id(ELM327_PROTOCOL_ISO14230_4_KWP_FAST),
-                  "iso14230-4-kwp-fast") == 0);
-    assert(strcmp(elm327_protocol_id(ELM327_PROTOCOL_ISO15765_4_CAN_29_250),
-                  "iso15765-4-can-29-250") == 0);
-    assert(elm327_protocol_id(ELM327_PROTOCOL_UNKNOWN) == NULL);
-    assert(strcmp(elm327_protocol_label(ELM327_PROTOCOL_ISO14230_4_KWP_FAST), "KWPF") == 0);
-    assert(strcmp(elm327_protocol_label(ELM327_PROTOCOL_UNKNOWN), "?") == 0);
-    // Todas las etiquetas caben en la línea OBD de la OLED (5 caracteres).
-    for (int p = ELM327_PROTOCOL_UNKNOWN; p <= ELM327_PROTOCOL_USER2_CAN; ++p) {
-        assert(strlen(elm327_protocol_label((elm327_protocol_t)p)) <= 5);
-        assert(p == ELM327_PROTOCOL_UNKNOWN || elm327_protocol_id((elm327_protocol_t)p) != NULL);
-    }
+    assert(elm327_parse_protocol("A5\r\r>") == OBD_PROTOCOL_ISO14230_4_KWP_FAST);
+    assert(elm327_parse_protocol("6\r>") == OBD_PROTOCOL_ISO15765_4_CAN_11_500);
+    assert(elm327_parse_protocol("ATDPN\rA3\r>") == OBD_PROTOCOL_ISO9141_2);
+    assert(elm327_parse_protocol("A\r>") == OBD_PROTOCOL_SAE_J1939);
+    assert(elm327_parse_protocol("AA\r>") == OBD_PROTOCOL_SAE_J1939);
+    assert(elm327_parse_protocol("AC\r>") == OBD_PROTOCOL_USER2_CAN);
+    assert(elm327_parse_protocol("A0\r>") == OBD_PROTOCOL_UNKNOWN);
+    assert(elm327_parse_protocol("?\r>") == OBD_PROTOCOL_UNKNOWN);
+    assert(elm327_parse_protocol("AD\r>") == OBD_PROTOCOL_UNKNOWN);
+    assert(elm327_parse_protocol(NULL) == OBD_PROTOCOL_UNKNOWN);
 
     // Consulta al adaptador.
     link_mock_t mock = {"ATDPN\r", "A5\r\r>", 0, 0};
     elm327_link_t link = ELM327_LINK(mock_exchange, &mock);
-    elm327_protocol_t protocol = ELM327_PROTOCOL_UNKNOWN;
+    obd_protocol_t protocol = OBD_PROTOCOL_UNKNOWN;
     assert(elm327_detect_protocol(&link, &protocol));
-    assert(protocol == ELM327_PROTOCOL_ISO14230_4_KWP_FAST && mock.calls == 1);
+    assert(protocol == OBD_PROTOCOL_ISO14230_4_KWP_FAST && mock.calls == 1);
 
     link_mock_t undetected = {"ATDPN\r", "A0\r\r>", 0, 0};
     elm327_link_t undetected_link = ELM327_LINK(mock_exchange, &undetected);
     assert(!elm327_detect_protocol(&undetected_link, &protocol));
-    assert(protocol == ELM327_PROTOCOL_UNKNOWN);
+    assert(protocol == OBD_PROTOCOL_UNKNOWN);
 }
 
 // Enlace con guion: una respuesta por comando, en orden. reply NULL = el enlace falla.
@@ -323,17 +312,17 @@ static void check_select_protocol(void)
 {
     // Sin protocolo aprendido: búsqueda automática.
     SCRIPT(automatic, {"ATSP0\r", "OK\r\r>", ELM327_TIMEOUT_AT_MS});
-    assert(elm327_select_protocol(&automatic_link, ELM327_PROTOCOL_UNKNOWN, false));
+    assert(elm327_select_protocol(&automatic_link, OBD_PROTOCOL_UNKNOWN, false));
     assert(automatic_link.searching);
 
     // Aprendido: ATSPA5 prueba primero el 5 y, si falla, el adaptador busca solo.
     SCRIPT(prefer, {"ATSPA5\r", "OK\r\r>", 0});
-    assert(elm327_select_protocol(&prefer_link, ELM327_PROTOCOL_ISO14230_4_KWP_FAST, false));
+    assert(elm327_select_protocol(&prefer_link, OBD_PROTOCOL_ISO14230_4_KWP_FAST, false));
     // Forzado (sin búsqueda), para pruebas en banco.
     SCRIPT(force, {"ATSPC\r", "OK\r\r>", 0});
-    assert(elm327_select_protocol(&force_link, ELM327_PROTOCOL_USER2_CAN, true));
+    assert(elm327_select_protocol(&force_link, OBD_PROTOCOL_USER2_CAN, true));
     SCRIPT(rejected, {"ATSP6\r", "?\r\r>", 0});
-    assert(!elm327_select_protocol(&rejected_link, ELM327_PROTOCOL_ISO15765_4_CAN_11_500, true));
+    assert(!elm327_select_protocol(&rejected_link, OBD_PROTOCOL_ISO15765_4_CAN_11_500, true));
     assert(!rejected_link.searching);
 
     // La primera solicitud tras elegir protocolo espera más (búsqueda + init de KWP);
@@ -346,7 +335,7 @@ static void check_select_protocol(void)
            {"010C\r", "BUS INIT: ...OK\r84F111410C0C6241\r\r>", ELM327_TIMEOUT_SEARCH_MS},
            {"010C\r", "NO DATA\r\r>", ELM327_TIMEOUT_OBD_MS},
            {"010C\r", NULL, ELM327_TIMEOUT_OBD_MS});
-    assert(elm327_select_protocol(&first_link, ELM327_PROTOCOL_UNKNOWN, false));
+    assert(elm327_select_protocol(&first_link, OBD_PROTOCOL_UNKNOWN, false));
     assert(elm327_request(&first_link, 0x01, &rpm, 1, response, sizeof response) == 0);
     assert(first_link.last_status == ELM327_ERR_UNABLE_TO_CONNECT && first_link.searching);
     assert(elm327_request(&first_link, 0x01, &rpm, 1, response, sizeof response) == 4);
@@ -402,6 +391,25 @@ static void check_sendable_and_voltage(void)
         elm327_link_t bad_link = ELM327_LINK(mock_exchange, &bad);
         assert(!elm327_read_voltage(&bad_link, &volts));
     }
+
+    // Lectura de nombre (ATI): recorta espacios/saltos, trunca si no cabe y rechaza vacío.
+    char name[8];
+    link_mock_t ati = {"ATI\r", " \r\nELM327 v2.3\r\r>", 0, 0};
+    elm327_link_t ati_link = ELM327_LINK(mock_exchange, &ati);
+    assert(!elm327_read_name(&ati_link, NULL, sizeof name));
+    assert(!elm327_read_name(&ati_link, name, 0));
+    assert(elm327_read_name(&ati_link, name, sizeof name) && strcmp(name, "ELM327 ") == 0);
+    assert(ati.calls == 1 && !ati_link.link_failed);
+
+    link_mock_t empty_ati = {"ATI\r", "\r\r>", 0, 0};
+    elm327_link_t empty_link = ELM327_LINK(mock_exchange, &empty_ati);
+    assert(!elm327_read_name(&empty_link, name, sizeof name));
+    assert(!empty_link.link_failed);
+
+    link_mock_t no_prompt = {"ATI\r", "ELM327", 0, 0};
+    elm327_link_t no_prompt_link = ELM327_LINK(mock_exchange, &no_prompt);
+    assert(!elm327_read_name(&no_prompt_link, name, sizeof name));
+    assert(no_prompt_link.link_failed);
 }
 
 int main(void)

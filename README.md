@@ -127,17 +127,19 @@ firmware/
   main/            arranque (main.c)
   components/
     obd/           protocolo OBD, política de servicios, cadencia y DTC
-    elm327/        adaptador ELM327: comandos, sesión y protocolos aprendidos
+    elm327/        adaptador ELM327: comandos, sesión y flujo de bytes
     telemetry/     muestras, GNSS, alertas y sincronización
-    device/        ciclo del dispositivo: cliente OBD y reposo
+    device/        ciclo del dispositivo: cliente OBD, reposo y protocolos aprendidos
   targets/         sketches de Wokwi y de banco, y su HAL de Arduino
 ```
 
 - Cada componente publica sus cabeceras en `include/` y declara en su `CMakeLists.txt` de cuáles
-  depende: `obd` de ninguno, `elm327` y `telemetry` de `obd`, y `device` de los tres. Incluir
+  depende: `obd` de ninguno, `elm327` y `telemetry` de `obd`, y `device` de `obd` y `telemetry`. Incluir
   otro sin declararlo, o crear un ciclo, hace fallar `make test`.
+- El ciclo usa `vehicle_adapter_t` para conectar y tomar muestras. El puente de banco y
+  la herramienta RFCOMM le proporcionan un adaptador ELM327.
 - Un módulo nuevo va en un componente existente: basta con agregar el `.c` y el `.h`. Las pruebas
-  son los archivos `tests/*_test.c`. Ninguno se agrega a mano a una lista.
+  son los archivos `tests/*_test.c` (las que usan `elm327` lo enlazan en `tests/CMakeLists.txt`).
 - Un componente nuevo solo se justifica si depende de otro hardware o se puede reemplazar entero;
   se agrega a la lista de `tests/CMakeLists.txt`.
 - Los nombres de archivo no se repiten: los sketches copian todos los componentes a una carpeta.

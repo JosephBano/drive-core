@@ -23,7 +23,7 @@ typedef struct {
     size_t active_dtc_count;
     // Opcionales (NULL = se omiten). El VIN identifica el vehículo: es dato personal.
     const char *vin;      // 17 caracteres ISO 3779
-    const char *protocol; // identificador de elm327_protocol_id()
+    const char *protocol; // identificador de obd_protocol_id()
     const obd_pid_set_t *supported_pids; // servicio 01, de todas las ECU (obd_pids_t.all)
 } sync_device_status_t;
 

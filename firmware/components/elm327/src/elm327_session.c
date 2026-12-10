@@ -3,7 +3,7 @@
 #include <string.h>
 
 void elm327_session_init(elm327_session_t *session, elm327_link_t *link,
-                         elm327_protocol_t preferred, uint32_t backoff_base_ms,
+                         obd_protocol_t preferred, uint32_t backoff_base_ms,
                          uint32_t backoff_max_ms)
 {
     if (!session) {
@@ -94,7 +94,7 @@ bool elm327_session_identify(elm327_session_t *session, const obd_transport_t *t
     if (!session || !session->link || !session->connected || session->identified) {
         return false;
     }
-    elm327_protocol_t protocol;
+    obd_protocol_t protocol;
     if (!elm327_detect_protocol(session->link, &protocol)) {
         return false;
     }

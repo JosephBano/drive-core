@@ -32,9 +32,9 @@ static void check_config(void)
     bad = config;
     bad.silent_samples = 0;
     assert(!power_monitor_init(&m, &bad));
-    bad = config;
-    bad.voltage_probe_ms = 0;
-    assert(!power_monitor_init(&m, &bad));
+    power_config_t no_voltage = config;
+    no_voltage.voltage_probe_ms = 0;
+    assert(power_monitor_init(&m, &no_voltage));
     assert(power_monitor_init(&m, &config));
     assert(m.state == POWER_ACTIVE);
     assert(power_monitor_next(&m, 0) == POWER_ACTION_SAMPLE);
@@ -533,6 +533,37 @@ static void check_voltage_probe_backoff(void)
     }
 }
 
+// Adaptador sin sensor de voltaje (voltage_probe_ms = 0): en reposo nunca pide voltaje y
+// solo sondea OBD cada obd_probe_ms.
+static void check_without_voltage_probe(void)
+{
+    power_config_t no_voltage = config;
+    no_voltage.voltage_probe_ms = 0;
+    power_monitor_t m;
+    assert(power_monitor_init(&m, &no_voltage));
+    uint32_t t = 0;
+    assert(power_monitor_update(&m, &(power_input_t){.obd_ok = true, .rpm = 800.0}, t) ==
+           POWER_ACTIVE);
+    assert(power_monitor_update(&m, &(power_input_t){.obd_ok = true, .rpm = 0.0}, t += 1000) ==
+           POWER_SUSPECT_OFF);
+    assert(power_monitor_update(&m, NULL, t += no_voltage.confirm_ms) == POWER_SLEEP);
+
+    const uint32_t slept = t;
+    for (uint32_t step = 1000; step < no_voltage.obd_probe_ms; step += 1000) {
+        assert(power_monitor_next(&m, slept + step) == POWER_ACTION_WAIT);
+    }
+    assert(m.voltage_misses == 0);
+    t = slept + no_voltage.obd_probe_ms;
+    assert(power_monitor_next(&m, t) == POWER_ACTION_PROBE_OBD);
+    assert(power_monitor_update(&m, &(power_input_t){.obd_ok = true, .rpm = 0.0}, t) ==
+           POWER_SLEEP);
+    assert(power_monitor_next(&m, t + no_voltage.obd_probe_ms - 1) == POWER_ACTION_WAIT);
+    t += no_voltage.obd_probe_ms;
+    assert(power_monitor_next(&m, t) == POWER_ACTION_PROBE_OBD);
+    assert(power_monitor_update(&m, &(power_input_t){.obd_ok = true, .rpm = 900.0}, t) ==
+           POWER_ACTIVE);
+}
+
 int main(void)
 {
     check_config();
@@ -542,6 +573,7 @@ int main(void)
     check_stop_querying_after_key_off();
     check_wake_on_voltage_rise();
     check_without_voltage();
+    check_without_voltage_probe();
     check_gnss_wake();
     check_clock_wrap();
     check_review_edges();

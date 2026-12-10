@@ -1,2 +1,2 @@
-# Adaptador ELM327: comandos AT, sesión, flujo de bytes y protocolos aprendidos.
+# Adaptador ELM327: comandos AT, sesión y flujo de bytes.
 idf_component_register(SRC_DIRS src INCLUDE_DIRS include REQUIRES obd)

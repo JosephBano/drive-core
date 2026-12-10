@@ -1,7 +1,7 @@
 #ifndef DRIVECORE_OBD_CLIENT_H
 #define DRIVECORE_OBD_CLIENT_H
 
-// Cliente OBD-II por un adaptador ELM327: el mismo ciclo en la herramienta de Linux
+// Cliente OBD-II: el mismo ciclo en la herramienta de Linux
 // (RFCOMM), el puente de banco y el firmware. Une la sesión con reconexión, el limitador,
 // la política de servicios, la lectura de DTC y el reposo con motor apagado.
 //
@@ -10,13 +10,12 @@
 // propios campos: no se copia ni se mueve después de obd_client_init.
 
 #include "dtc_monitor.h"
-#include "elm327.h"
-#include "elm327_session.h"
 #include "obd_limiter.h"
 #include "obd_pids.h"
 #include "power_monitor.h"
 #include "protocol_memory.h"
 #include "telemetry.h"
+#include "vehicle_adapter.h"
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -45,8 +44,10 @@ typedef struct {
     obd_client_config_t config;
     obd_client_io_t io;
     obd_clock_t clock;
-    elm327_link_t link;
-    elm327_session_t session;
+    vehicle_adapter_t adapter;
+    bool connected;
+    bool identified;
+    vehicle_identity_t identity; // protocolo y VIN detectados en la conexión actual
     obd_limiter_t limiter;
     obd_transport_t transport; // limitado: todo lo que va al vehículo pasa por aquí
     obd_pids_t pids;           // soportados; se descubren al conectar
@@ -61,16 +62,13 @@ typedef struct {
     protocol_memory_t memory;
     unsigned sequence; // muestras emitidas
     telemetry_sample_t last_sample; // la última emitida (para la pantalla y las alertas)
-    unsigned logged_failures;
     uint32_t connected_at_ms;
     char line[512]; // fuera de la pila: en el ESP8266 el lazo tiene 4 KB
 } obd_client_t;
 
 // memory puede ser NULL (sin protocolos aprendidos). Devuelve false si falta algo.
 bool obd_client_init(obd_client_t *client, const obd_client_config_t *config,
-                     bool (*exchange)(void *context, const char *command, char *response,
-                                      size_t capacity, uint32_t timeout_ms),
-                     void *exchange_context, obd_clock_t clock, obd_client_io_t io,
+                     vehicle_adapter_t adapter, obd_clock_t clock, obd_client_io_t io,
                      const protocol_memory_t *memory);
 
 // Un ciclo. Devuelve los ms que conviene esperar antes del siguiente. *emitted (opcional)

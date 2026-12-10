@@ -2,9 +2,43 @@
 
 #include <assert.h>
 #include <math.h>
+#include <string.h>
+
+static void check_protocols(void)
+{
+    assert(strcmp(obd_protocol_id(OBD_PROTOCOL_ISO14230_4_KWP_FAST), "iso14230-4-kwp-fast") == 0);
+    assert(strcmp(obd_protocol_id(OBD_PROTOCOL_ISO15765_4_CAN_29_250),
+                  "iso15765-4-can-29-250") == 0);
+    assert(obd_protocol_id(OBD_PROTOCOL_UNKNOWN) == NULL);
+    assert(obd_protocol_id((obd_protocol_t)-1) == NULL);
+    assert(obd_protocol_id((obd_protocol_t)99) == NULL);
+
+    assert(strcmp(obd_protocol_label(OBD_PROTOCOL_ISO14230_4_KWP_FAST), "KWPF") == 0);
+    assert(strcmp(obd_protocol_label(OBD_PROTOCOL_UNKNOWN), "?") == 0);
+    assert(strcmp(obd_protocol_label((obd_protocol_t)-1), "?") == 0);
+    assert(strcmp(obd_protocol_label((obd_protocol_t)99), "?") == 0);
+
+    assert(obd_protocol_from_id(NULL) == OBD_PROTOCOL_UNKNOWN);
+    assert(obd_protocol_from_id("") == OBD_PROTOCOL_UNKNOWN);
+    assert(obd_protocol_from_id("desconocido") == OBD_PROTOCOL_UNKNOWN);
+
+    // Todas las etiquetas caben en la línea OBD de la OLED (5 caracteres) y cada ID vuelve.
+    for (int p = OBD_PROTOCOL_UNKNOWN; p <= OBD_PROTOCOL_USER2_CAN; ++p) {
+        obd_protocol_t proto = (obd_protocol_t)p;
+        assert(strlen(obd_protocol_label(proto)) <= 5);
+        const char *id = obd_protocol_id(proto);
+        if (proto == OBD_PROTOCOL_UNKNOWN) {
+            assert(id == NULL);
+        } else {
+            assert(id != NULL);
+            assert(obd_protocol_from_id(id) == proto);
+        }
+    }
+}
 
 int main(void)
 {
+    check_protocols();
     const uint8_t pids[] = {0x0C, 0x0D, 0x05};
     const double expected[] = {1726, 52, 86};
     const uint8_t responses[][4] = {{0x41, 0x0C, 0x1A, 0xF8},

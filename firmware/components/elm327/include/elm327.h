@@ -51,46 +51,23 @@ typedef struct {
 // Enlace con el estado en cero: elm327_link_t link = ELM327_LINK(exchange, context);
 #define ELM327_LINK(exchange_fn, ctx) {.exchange = (exchange_fn), .context = (ctx)}
 
-// Protocolos OBD del ELM327, con la numeración de ATSPn / ATDPN.
-typedef enum {
-    ELM327_PROTOCOL_UNKNOWN = 0, // aún no detectado (ATDPN "A0") o respuesta inválida
-    ELM327_PROTOCOL_J1850_PWM,
-    ELM327_PROTOCOL_J1850_VPW,
-    ELM327_PROTOCOL_ISO9141_2,
-    ELM327_PROTOCOL_ISO14230_4_KWP_5BAUD,
-    ELM327_PROTOCOL_ISO14230_4_KWP_FAST,
-    ELM327_PROTOCOL_ISO15765_4_CAN_11_500,
-    ELM327_PROTOCOL_ISO15765_4_CAN_29_500,
-    ELM327_PROTOCOL_ISO15765_4_CAN_11_250,
-    ELM327_PROTOCOL_ISO15765_4_CAN_29_250,
-    ELM327_PROTOCOL_SAE_J1939,
-    ELM327_PROTOCOL_USER1_CAN,
-    ELM327_PROTOCOL_USER2_CAN
-} elm327_protocol_t;
-
 // Interpreta la respuesta a ATDPN ("A5", "6", ...).
-elm327_protocol_t elm327_parse_protocol(const char *raw);
+obd_protocol_t elm327_parse_protocol(const char *raw);
 
 // Envía ATDPN. Llamar después de la primera respuesta OBD: con ATSP0 el protocolo se
 // detecta en esa solicitud. Devuelve false si aún no hay protocolo.
-bool elm327_detect_protocol(elm327_link_t *link, elm327_protocol_t *protocol);
+bool elm327_detect_protocol(elm327_link_t *link, obd_protocol_t *protocol);
 
 // Elige el protocolo: UNKNOWN → ATSP0 (búsqueda automática); si no, ATSPAn (prueba n y,
 // si falla, busca) o, con force, ATSPn (solo n). La siguiente solicitud OBD usa
 // ELM327_TIMEOUT_SEARCH_MS.
-bool elm327_select_protocol(elm327_link_t *link, elm327_protocol_t protocol, bool force);
-
-// Protocolo a partir de su identificador estable; UNKNOWN si no existe.
-elm327_protocol_t elm327_protocol_from_id(const char *id);
+bool elm327_select_protocol(elm327_link_t *link, obd_protocol_t protocol, bool force);
 
 // Lee el voltaje en el pin 16 del conector (ATRV). No transmite nada al bus del vehículo.
 bool elm327_read_voltage(elm327_link_t *link, double *volts);
 
-// Identificador estable para contratos ("iso14230-4-kwp-fast"); NULL si es desconocido.
-const char *elm327_protocol_id(elm327_protocol_t protocol);
-
-// Etiqueta de hasta 5 caracteres para la OLED ("KWPF"); "?" si es desconocido.
-const char *elm327_protocol_label(elm327_protocol_t protocol);
+// Lee la identificación del adaptador (ATI) y escribe texto terminado en NUL en buffer.
+bool elm327_read_name(elm327_link_t *link, char *buffer, size_t capacity);
 
 // Reinicia el adaptador (ATZ, hasta ELM327_RESET_ATTEMPTS intentos: recién encendido
 // puede responder "?"), desactiva eco, saltos de línea y espacios, y activa las cabeceras.

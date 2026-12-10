@@ -45,7 +45,7 @@ foreach(component obd elm327 telemetry device)
     add_subdirectory(${COMPONENTS_DIR}/${component} ${component})
 endforeach()
 
-# Programa que enlaza todo el firmware (device arrastra a los demás).
+# Programa que enlaza el ciclo y los componentes OBD y de telemetría.
 function(add_program name)
     add_executable(${name} ${ARGN})
     target_link_libraries(${name} PRIVATE device m)
@@ -59,6 +59,9 @@ foreach(file ${test_files})
     list(APPEND tests ${name})
 endforeach()
 target_sources(obd_client_test PRIVATE elm327_fake.c)
+foreach(name obd_client_test elm327_test elm327_reply_test elm327_session_test telemetry_test)
+    target_link_libraries(${name} PRIVATE elm327)
+endforeach()
 
 # Variantes de obd_policy.c, compiladas en la prueba en vez de tomarlas de la biblioteca:
 # sin avisos (recorren los 256 servicios) y con los servicios ampliados.
@@ -77,3 +80,4 @@ endforeach()
 add_program(simulate simulate.c)
 add_program(simulate_status simulate_status.c)
 add_program(elm327_rfcomm ${ROOT}/tools/elm327_rfcomm.c)
+target_link_libraries(elm327_rfcomm PRIVATE elm327)

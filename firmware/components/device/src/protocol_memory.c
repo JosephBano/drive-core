@@ -10,9 +10,9 @@ void protocol_memory_init(protocol_memory_t *memory)
     }
 }
 
-elm327_protocol_t protocol_memory_preferred(const protocol_memory_t *memory)
+obd_protocol_t protocol_memory_preferred(const protocol_memory_t *memory)
 {
-    return memory && memory->count > 0 ? memory->entries[0].protocol : ELM327_PROTOCOL_UNKNOWN;
+    return memory && memory->count > 0 ? memory->entries[0].protocol : OBD_PROTOCOL_UNKNOWN;
 }
 
 static bool valid_vin(const char *vin)
@@ -34,9 +34,9 @@ static bool valid_vin(const char *vin)
 }
 
 bool protocol_memory_remember(protocol_memory_t *memory, const char *vin,
-                              elm327_protocol_t protocol)
+                              obd_protocol_t protocol)
 {
-    if (!memory || !vin || !valid_vin(vin) || !elm327_protocol_id(protocol)) {
+    if (!memory || !vin || !valid_vin(vin) || !obd_protocol_id(protocol)) {
         return false;
     }
 
@@ -76,7 +76,7 @@ int protocol_memory_format(const protocol_memory_t *memory, char *buffer, size_t
         char *dest = buffer && pos < size ? buffer + pos : NULL;
         int written = snprintf(dest, dest ? size - pos : 0, "%s %s\n",
                                entry->vin[0] ? entry->vin : "-",
-                               elm327_protocol_id(entry->protocol));
+                               obd_protocol_id(entry->protocol));
         if (written < 0) {
             return -1;
         }
@@ -110,12 +110,12 @@ bool protocol_memory_parse(protocol_memory_t *memory, const char *text)
             char extra;
             if (sscanf(copy, "%31s %31s %c", vin, id, &extra) == 2) {
                 const char *key = strcmp(vin, "-") == 0 ? "" : vin;
-                elm327_protocol_t protocol = elm327_protocol_from_id(id);
+                obd_protocol_t protocol = obd_protocol_from_id(id);
                 bool duplicate = false;
                 for (size_t i = 0; i < memory->count; ++i) {
                     duplicate |= strcmp(memory->entries[i].vin, key) == 0;
                 }
-                if (protocol != ELM327_PROTOCOL_UNKNOWN && valid_vin(key) && !duplicate) {
+                if (protocol != OBD_PROTOCOL_UNKNOWN && valid_vin(key) && !duplicate) {
                     protocol_memory_entry_t *entry = &memory->entries[memory->count++];
                     memcpy(entry->vin, key, strlen(key));
                     entry->protocol = protocol;

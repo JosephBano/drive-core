@@ -112,29 +112,27 @@ bool elm327_initialize(elm327_link_t *link)
     return true;
 }
 
-static const struct {
-    const char *id;
-    const char *label;
-} PROTOCOLS[] = {
-    [ELM327_PROTOCOL_UNKNOWN] = {NULL, "?"},
-    [ELM327_PROTOCOL_J1850_PWM] = {"sae-j1850-pwm", "PWM"},
-    [ELM327_PROTOCOL_J1850_VPW] = {"sae-j1850-vpw", "VPW"},
-    [ELM327_PROTOCOL_ISO9141_2] = {"iso9141-2", "9141"},
-    [ELM327_PROTOCOL_ISO14230_4_KWP_5BAUD] = {"iso14230-4-kwp-5baud", "KWP5"},
-    [ELM327_PROTOCOL_ISO14230_4_KWP_FAST] = {"iso14230-4-kwp-fast", "KWPF"},
-    [ELM327_PROTOCOL_ISO15765_4_CAN_11_500] = {"iso15765-4-can-11-500", "CAN11"},
-    [ELM327_PROTOCOL_ISO15765_4_CAN_29_500] = {"iso15765-4-can-29-500", "CAN29"},
-    [ELM327_PROTOCOL_ISO15765_4_CAN_11_250] = {"iso15765-4-can-11-250", "CAN11"},
-    [ELM327_PROTOCOL_ISO15765_4_CAN_29_250] = {"iso15765-4-can-29-250", "CAN29"},
-    [ELM327_PROTOCOL_SAE_J1939] = {"sae-j1939", "J1939"},
-    [ELM327_PROTOCOL_USER1_CAN] = {"user1-can", "USR1"},
-    [ELM327_PROTOCOL_USER2_CAN] = {"user2-can", "USR2"},
+// Código hexadecimal de ATSP/ATDPN → protocolo del vehículo.
+static const obd_protocol_t AT_PROTOCOLS[] = {
+    [0x0] = OBD_PROTOCOL_UNKNOWN,
+    [0x1] = OBD_PROTOCOL_J1850_PWM,
+    [0x2] = OBD_PROTOCOL_J1850_VPW,
+    [0x3] = OBD_PROTOCOL_ISO9141_2,
+    [0x4] = OBD_PROTOCOL_ISO14230_4_KWP_5BAUD,
+    [0x5] = OBD_PROTOCOL_ISO14230_4_KWP_FAST,
+    [0x6] = OBD_PROTOCOL_ISO15765_4_CAN_11_500,
+    [0x7] = OBD_PROTOCOL_ISO15765_4_CAN_29_500,
+    [0x8] = OBD_PROTOCOL_ISO15765_4_CAN_11_250,
+    [0x9] = OBD_PROTOCOL_ISO15765_4_CAN_29_250,
+    [0xA] = OBD_PROTOCOL_SAE_J1939,
+    [0xB] = OBD_PROTOCOL_USER1_CAN,
+    [0xC] = OBD_PROTOCOL_USER2_CAN,
 };
 
-elm327_protocol_t elm327_parse_protocol(const char *raw)
+obd_protocol_t elm327_parse_protocol(const char *raw)
 {
     if (!raw) {
-        return ELM327_PROTOCOL_UNKNOWN;
+        return OBD_PROTOCOL_UNKNOWN;
     }
     // La respuesta es la última línea con contenido antes del prompt (puede haber eco).
     const char *line = raw;
@@ -147,65 +145,49 @@ elm327_protocol_t elm327_parse_protocol(const char *raw)
     while (*line == ' ') {
         ++line;
     }
-    if (toupper((unsigned char)line[0]) == 'A') {
+    if (toupper((unsigned char)line[0]) == 'A' && hex_value(line[1]) >= 0) {
         ++line; // detectado en modo automático
     }
     int number = hex_value(line[0]);
     char next = line[number >= 0 ? 1 : 0];
-    if (number <= 0 || number > ELM327_PROTOCOL_USER2_CAN ||
+    if (number <= 0 || (size_t)number >= sizeof AT_PROTOCOLS / sizeof AT_PROTOCOLS[0] ||
         !(next == '\0' || next == '\r' || next == '\n' || next == ' ' || next == '>')) {
-        return ELM327_PROTOCOL_UNKNOWN;
+        return OBD_PROTOCOL_UNKNOWN;
     }
-    return (elm327_protocol_t)number;
+    return AT_PROTOCOLS[number];
 }
 
-bool elm327_detect_protocol(elm327_link_t *link, elm327_protocol_t *protocol)
+bool elm327_detect_protocol(elm327_link_t *link, obd_protocol_t *protocol)
 {
     char raw[32] = {0};
     if (!protocol) {
         return false;
     }
-    *protocol = ELM327_PROTOCOL_UNKNOWN;
+    *protocol = OBD_PROTOCOL_UNKNOWN;
     if (!exchange_command(link, "ATDPN\r", raw, sizeof raw, ELM327_TIMEOUT_AT_MS)) {
         return false;
     }
     *protocol = elm327_parse_protocol(raw);
-    return *protocol != ELM327_PROTOCOL_UNKNOWN;
+    return *protocol != OBD_PROTOCOL_UNKNOWN;
 }
 
-const char *elm327_protocol_id(elm327_protocol_t protocol)
-{
-    return (unsigned)protocol <= ELM327_PROTOCOL_USER2_CAN ? PROTOCOLS[protocol].id : NULL;
-}
-
-const char *elm327_protocol_label(elm327_protocol_t protocol)
-{
-    return (unsigned)protocol <= ELM327_PROTOCOL_USER2_CAN ? PROTOCOLS[protocol].label : "?";
-}
-
-elm327_protocol_t elm327_protocol_from_id(const char *id)
-{
-    for (int p = ELM327_PROTOCOL_UNKNOWN + 1; id && p <= ELM327_PROTOCOL_USER2_CAN; ++p) {
-        if (strcmp(PROTOCOLS[p].id, id) == 0) {
-            return (elm327_protocol_t)p;
-        }
-    }
-    return ELM327_PROTOCOL_UNKNOWN;
-}
-
-bool elm327_select_protocol(elm327_link_t *link, elm327_protocol_t protocol, bool force)
+bool elm327_select_protocol(elm327_link_t *link, obd_protocol_t protocol, bool force)
 {
     char command[12];
     char raw[64] = {0};
-    if (!link || (unsigned)protocol > ELM327_PROTOCOL_USER2_CAN ||
-        (force && protocol == ELM327_PROTOCOL_UNKNOWN)) {
+    if (!link || (force && protocol == OBD_PROTOCOL_UNKNOWN)) {
         return false;
     }
-    if (protocol == ELM327_PROTOCOL_UNKNOWN) {
-        snprintf(command, sizeof command, "ATSP0\r");
-    } else {
-        snprintf(command, sizeof command, "ATSP%s%X\r", force ? "" : "A", (unsigned)protocol);
+    size_t number = 0;
+    while (number < sizeof AT_PROTOCOLS / sizeof AT_PROTOCOLS[0] &&
+           AT_PROTOCOLS[number] != protocol) {
+        ++number;
     }
+    if (number == sizeof AT_PROTOCOLS / sizeof AT_PROTOCOLS[0]) {
+        return false;
+    }
+    snprintf(command, sizeof command, "ATSP%s%X\r", number != 0 && !force ? "A" : "",
+             (unsigned)number);
     if (!exchange_command(link, command, raw, sizeof raw, ELM327_TIMEOUT_AT_MS) ||
         !elm327_is_ok_response(raw)) {
         return false;
@@ -240,6 +222,26 @@ bool elm327_read_voltage(elm327_link_t *link, double *volts)
         line += strspn(line, "\r\n");
     }
     return false;
+}
+
+bool elm327_read_name(elm327_link_t *link, char *buffer, size_t capacity)
+{
+    char raw[128] = {0};
+    if (!buffer || capacity == 0 ||
+        !exchange_command(link, "ATI\r", raw, sizeof raw, ELM327_TIMEOUT_AT_MS)) {
+        return false;
+    }
+    const char *text = raw + strspn(raw, "\r\n ");
+    size_t length = strcspn(text, "\r\n>");
+    if (length == 0) {
+        return false;
+    }
+    if (length >= capacity) {
+        length = capacity - 1;
+    }
+    memcpy(buffer, text, length);
+    buffer[length] = '\0';
+    return true;
 }
 
 // Envía la solicitud y deja la respuesta en link->raw. Las ECU que respondieron, en orden;

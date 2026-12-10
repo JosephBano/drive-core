@@ -1,2 +1,2 @@
-# Ciclo del dispositivo: cliente OBD y reposo.
-idf_component_register(SRC_DIRS src INCLUDE_DIRS include REQUIRES obd elm327 telemetry)
+# Ciclo del dispositivo: cliente OBD, reposo y protocolos aprendidos.
+idf_component_register(SRC_DIRS src INCLUDE_DIRS include REQUIRES obd telemetry)

@@ -18,7 +18,7 @@ struct Status {
     bool audio_muted;
     MobileState mobile_state;
     alert_t alert;
-    // Protocolo OBD (elm327_protocol_label, hasta 5 caracteres); nullptr = sin detectar.
+    // Protocolo OBD (obd_protocol_label, hasta 5 caracteres); nullptr = sin detectar.
     const char *protocol_label;
     // Reposo con motor apagado (power_monitor): sospecha y reposo sin consultas OBD.
     bool engine_off_suspected;

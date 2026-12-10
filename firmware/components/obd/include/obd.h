@@ -22,6 +22,32 @@ typedef enum {
     OBD_ERR_MALFORMED    // respuesta truncada, desbordada o de otro servicio
 } obd_status_t;
 
+// Protocolos del vehículo, independientes de los códigos de cada adaptador.
+typedef enum {
+    OBD_PROTOCOL_UNKNOWN = 0, // aún no detectado
+    OBD_PROTOCOL_J1850_PWM,
+    OBD_PROTOCOL_J1850_VPW,
+    OBD_PROTOCOL_ISO9141_2,
+    OBD_PROTOCOL_ISO14230_4_KWP_5BAUD,
+    OBD_PROTOCOL_ISO14230_4_KWP_FAST,
+    OBD_PROTOCOL_ISO15765_4_CAN_11_500,
+    OBD_PROTOCOL_ISO15765_4_CAN_29_500,
+    OBD_PROTOCOL_ISO15765_4_CAN_11_250,
+    OBD_PROTOCOL_ISO15765_4_CAN_29_250,
+    OBD_PROTOCOL_SAE_J1939,
+    OBD_PROTOCOL_USER1_CAN,
+    OBD_PROTOCOL_USER2_CAN
+} obd_protocol_t;
+
+// Identificador estable para contratos y memoria de protocolos. NULL si es desconocido.
+const char *obd_protocol_id(obd_protocol_t protocol);
+
+// Protocolo a partir de su identificador estable; UNKNOWN si no existe.
+obd_protocol_t obd_protocol_from_id(const char *id);
+
+// Etiqueta de hasta 5 caracteres para la OLED; "?" si es desconocido.
+const char *obd_protocol_label(obd_protocol_t protocol);
+
 // Como máximo responden 8 ECU a una solicitud (ISO 15765-4).
 #define OBD_MAX_ECUS 8
 

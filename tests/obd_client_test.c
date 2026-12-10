@@ -1,6 +1,7 @@
 // Pruebas del cliente OBD y del intercambio por flujo de bytes, contra un ELM327 simulado:
 // el mismo camino que el puente de banco (ESP8266) y el firmware del ESP32.
 
+#include "elm327_adapter.h"
 #include "elm327_fake.h"
 #include "elm327_stream.h"
 #include "obd_client.h"
@@ -272,16 +273,26 @@ static void check_client(void)
     memset(&cap, 0, sizeof cap);
 
     static obd_client_t client;
+    elm327_adapter_t elm;
     const obd_client_config_t config = {1000, 60000, false};
     const obd_clock_t vclock = {vclock_now, vclock_sleep, &clock};
     const obd_client_io_t io = {cap_log, cap_emit, cap_save, &cap};
-    assert(!obd_client_init(&client, &config, NULL, &stream, vclock, io, NULL));
-    assert(obd_client_init(&client, &config, elm327_stream_exchange, &stream, vclock, io, NULL));
+    assert(!obd_client_init(&client, &config, (vehicle_adapter_t){0}, vclock, io, NULL));
+    assert(!obd_client_init(&client, &config,
+                            elm327_adapter_init(NULL, elm327_stream_exchange, &stream), vclock, io,
+                            NULL));
+    assert(!obd_client_init(&client, &config, elm327_adapter_init(&elm, NULL, &stream), vclock, io,
+                            NULL));
+    const vehicle_adapter_t adapter = elm327_adapter_init(&elm, elm327_stream_exchange, &stream);
+    assert(obd_client_init(&client, &config, adapter, vclock, io, NULL));
 
     // Motor en marcha: conecta, identifica, lee DTC y emite telemetry-v2.
     bool emitted = false;
     clock.now += obd_client_step(&client, &emitted);
     assert(emitted && cap.emitted == 1);
+    assert(client.connected && client.identified);
+    assert(client.identity.protocol == OBD_PROTOCOL_ISO14230_4_KWP_FAST);
+    assert(strcmp(client.identity.vin, ELM327_FAKE_VIN) == 0);
     assert(fake.resets == 1);
     assert(logged(&cap, "Adaptador: ELM327 v1.5"));
     assert(logged(&cap, "Protocolo: iso14230-4-kwp-fast (KWPF)"));
@@ -326,7 +337,7 @@ static void check_client(void)
         assert(clock.now - key_off < 60000);
     }
     assert(logged(&cap, "Estado: sospecha de apagado -> reposo"));
-    assert(!client.session.connected);
+    assert(!elm.session.connected && !client.connected && !client.identified);
 
     // En reposo no hay solicitudes al bus, solo ATRV.
     unsigned bus = fake.bus_requests;
@@ -354,14 +365,22 @@ static void check_client(void)
     run_for(&client, &clock, 20000);
     assert(cap.emitted == before);
     assert(logged(&cap, "Adaptador sin respuesta; reintento en"));
-    assert(client.session.failures >= 2);
+    assert(elm.session.failures >= 2);
 
     // Vuelve: reconecta y emite.
     fake.adapter_on = true;
     run_for(&client, &clock, 70000);
     assert(cap.emitted > before);
-    assert(client.session.connected);
+    assert(elm.session.connected && client.connected && client.identified);
     assert(!fake.bare_cr_seen);
+
+    // ensure() admite retry_ms == NULL e identify() admite identity == NULL.
+    fake.adapter_on = false;
+    elm327_adapter_t probe;
+    vehicle_adapter_t probe_adapter = elm327_adapter_init(&probe, elm327_stream_exchange, &stream);
+    assert(probe_adapter.ensure(probe_adapter.context, clock.now, OBD_PROTOCOL_UNKNOWN, NULL) ==
+           VEHICLE_UNAVAILABLE);
+    assert(!probe_adapter.identify(probe_adapter.context, &client.transport, NULL));
 }
 
 // Protocolo aprendido: se prueba primero (ATSPA5).
@@ -390,10 +409,12 @@ static void check_learned_protocol(void)
     assert(protocol_memory_parse(&memory, ELM327_FAKE_VIN " iso14230-4-kwp-fast\n"));
 
     static obd_client_t client;
+    elm327_adapter_t elm;
     const obd_client_config_t config = {1000, 60000, true};
     const obd_clock_t vclock = {vclock_now, vclock_sleep, &clock};
     const obd_client_io_t io = {cap_log, cap_emit, NULL, &cap};
-    assert(obd_client_init(&client, &config, spy_exchange, &stream, vclock, io, &memory));
+    const vehicle_adapter_t adapter = elm327_adapter_init(&elm, spy_exchange, &stream);
+    assert(obd_client_init(&client, &config, adapter, vclock, io, &memory));
     assert(logged(&cap, "Protocolo aprendido: iso14230-4-kwp-fast"));
     bool emitted = false;
     obd_client_step(&client, &emitted);
@@ -414,10 +435,12 @@ static void check_link_outage(void)
     capture_t cap;
     memset(&cap, 0, sizeof cap);
     static obd_client_t client;
+    elm327_adapter_t elm;
     const obd_client_config_t config = {1000, 60000, false};
     const obd_clock_t vclock = {vclock_now, vclock_sleep, &clock};
     const obd_client_io_t io = {cap_log, cap_emit, NULL, &cap};
-    assert(obd_client_init(&client, &config, elm327_stream_exchange, &stream, vclock, io, NULL));
+    const vehicle_adapter_t adapter = elm327_adapter_init(&elm, elm327_stream_exchange, &stream);
+    assert(obd_client_init(&client, &config, adapter, vclock, io, NULL));
     run_for(&client, &clock, 20000);
 
     fake.adapter_on = false;
@@ -456,14 +479,16 @@ static void check_outage_after_bus_error(void)
     capture_t cap;
     memset(&cap, 0, sizeof cap);
     static obd_client_t client;
+    elm327_adapter_t elm;
     const obd_client_config_t config = {1000, 60000, false};
     const obd_clock_t vclock = {vclock_now, vclock_sleep, &clock};
     const obd_client_io_t io = {cap_log, cap_emit, NULL, &cap};
-    assert(obd_client_init(&client, &config, elm327_stream_exchange, &stream, vclock, io, NULL));
+    const vehicle_adapter_t adapter = elm327_adapter_init(&elm, elm327_stream_exchange, &stream);
+    assert(obd_client_init(&client, &config, adapter, vclock, io, NULL));
     run_for(&client, &clock, 5000);
 
     fake.bus_error = true;
-    while (client.session.connected) {
+    while (elm.session.connected) {
         clock.now += obd_client_step(&client, NULL);
     }
     fake.bus_error = false;
@@ -500,10 +525,12 @@ static void check_probe_keeps_suspended(void)
     capture_t cap;
     memset(&cap, 0, sizeof cap);
     static obd_client_t client;
+    elm327_adapter_t elm;
     const obd_client_config_t config = {1000, 60000, false};
     const obd_clock_t vclock = {vclock_now, vclock_sleep, &clock};
     const obd_client_io_t io = {cap_log, cap_emit, NULL, &cap};
-    assert(obd_client_init(&client, &config, elm327_stream_exchange, &stream, vclock, io, NULL));
+    const vehicle_adapter_t adapter = elm327_adapter_init(&elm, elm327_stream_exchange, &stream);
+    assert(obd_client_init(&client, &config, adapter, vclock, io, NULL));
     run_for(&client, &clock, 3000);
     fake.rpm = 0.0;
     uint32_t off = clock.now;
@@ -515,7 +542,7 @@ static void check_probe_keeps_suspended(void)
     run_for(&client, &clock, client.power.config.obd_probe_ms + 1000);
     assert(fake.bus_requests == requests + 1); // un solo sondeo de RPM
     assert(client.power.state == POWER_SLEEP);
-    assert(!client.session.connected);
+    assert(!elm.session.connected);
 }
 
 // Ctrl+C a mitad de una muestra: el limitador cancela la espera. No es un fallo del
@@ -541,10 +568,12 @@ static void check_cancelled_sample(void)
     capture_t cap;
     memset(&cap, 0, sizeof cap);
     static obd_client_t client;
+    elm327_adapter_t elm;
     const obd_client_config_t config = {1000, 60000, false};
     const obd_clock_t clock_fns = {vclock_now, stoppable_sleep, &clock};
     const obd_client_io_t io = {cap_log, cap_emit, NULL, &cap};
-    assert(obd_client_init(&client, &config, elm327_stream_exchange, &stream, clock_fns, io, NULL));
+    const vehicle_adapter_t adapter = elm327_adapter_init(&elm, elm327_stream_exchange, &stream);
+    assert(obd_client_init(&client, &config, adapter, clock_fns, io, NULL));
     run_for(&client, &clock, 3000);
     unsigned logs = cap.log_count;
     stop_requested = true;
@@ -553,7 +582,7 @@ static void check_cancelled_sample(void)
     assert(cap.log_count == logs);
     assert(client.power.state == POWER_ACTIVE);
     assert(client.power.silent_count == 0);
-    assert(client.session.connected);
+    assert(elm.session.connected);
 }
 
 // Preparación común: cliente recién iniciado contra un ELM327 simulado.
@@ -564,6 +593,7 @@ typedef struct {
     elm327_stream_t io;
     capture_t cap;
     obd_client_t client;
+    elm327_adapter_t elm;
 } bench_t;
 
 static void bench_start(bench_t *b)
@@ -575,7 +605,8 @@ static void bench_start(bench_t *b)
     const obd_client_config_t config = {1000, 60000, false};
     const obd_clock_t clock = {vclock_now, stoppable_sleep, &b->clock};
     const obd_client_io_t io = {cap_log, cap_emit, NULL, &b->cap};
-    assert(obd_client_init(&b->client, &config, elm327_stream_exchange, &b->io, clock, io, NULL));
+    const vehicle_adapter_t adapter = elm327_adapter_init(&b->elm, elm327_stream_exchange, &b->io);
+    assert(obd_client_init(&b->client, &config, adapter, clock, io, NULL));
 }
 
 static bench_t bench;
@@ -632,7 +663,7 @@ static void check_bus_error_on_discovery(void)
     bench.fake.bus_error = true;
     obd_client_step(&bench.client, NULL);
     assert(bench.fake.bus_requests == 1);
-    assert(!bench.client.session.connected && bench.client.session.failures == 1);
+    assert(!bench.elm.session.connected && bench.elm.session.failures == 1);
     assert(bench.client.power.silent_count == 1);
     bench.fake.bus_error = false;
     run_for(&bench.client, &bench.clock, 5000);
@@ -646,7 +677,7 @@ static void check_rediscover_on_reconnect(void)
     run_for(&bench.client, &bench.clock, 3000);
     assert(obd_pid_supported(&bench.client.pids, 0x1C));
     bench.fake.bus_error = true;
-    while (bench.client.session.connected) {
+    while (bench.elm.session.connected) {
         bench.clock.now += obd_client_step(&bench.client, NULL);
     }
     bench.fake.bus_error = false;
@@ -663,7 +694,7 @@ static void check_cancelled_discovery(void)
     obd_client_step(&bench.client, NULL);
     stop_requested = false;
     assert(bench.fake.bus_requests == 1);
-    assert(bench.client.session.connected);
+    assert(bench.elm.session.connected);
     assert(bench.client.power.silent_count == 0);
     assert(bench.cap.emitted == 0);
 }
@@ -684,7 +715,7 @@ static void check_cancelled_slow_pid(void)
     assert(bench.fake.pid_requests[0x0C] == rpm + 1); // sí llegó a empezar la muestra
     assert(bench.cap.emitted == emitted && bench.cap.log_count == logs);
     assert(bench.fake.voltage_reads == reads);
-    assert(bench.client.session.connected && bench.client.power.silent_count == 0);
+    assert(bench.elm.session.connected && bench.client.power.silent_count == 0);
 }
 
 // El adaptador se desconecta y vuelve mientras se atiende cmd: hay que reiniciarlo, porque
@@ -701,7 +732,7 @@ static void check_lost_during(const char *cmd)
     assert(bench.fake.resets == 2);
     unsigned emitted = bench.cap.emitted;
     run_for(&bench.client, &bench.clock, 10000);
-    assert(bench.client.session.connected && bench.cap.emitted >= emitted + 9);
+    assert(bench.elm.session.connected && bench.cap.emitted >= emitted + 9);
 }
 
 // Se pierde la conexión entre las máscaras: al volver, se leen todas.
@@ -742,10 +773,12 @@ static void check_hostile_adapter_name(void)
     capture_t cap;
     memset(&cap, 0, sizeof cap);
     static obd_client_t client;
+    elm327_adapter_t elm;
     const obd_client_config_t config = {1000, 60000, false};
     const obd_clock_t vclock = {vclock_now, vclock_sleep, &clock};
     const obd_client_io_t io = {cap_log, cap_emit, NULL, &cap};
-    assert(obd_client_init(&client, &config, elm327_stream_exchange, &stream, vclock, io, NULL));
+    const vehicle_adapter_t adapter = elm327_adapter_init(&elm, elm327_stream_exchange, &stream);
+    assert(obd_client_init(&client, &config, adapter, vclock, io, NULL));
     obd_client_step(&client, NULL);
     assert(logged(&cap, "Adaptador: EVIL?[2J?X??2J"));
     for (unsigned i = 0; i < cap.log_count && i < 64; ++i) {
