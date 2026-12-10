@@ -67,12 +67,56 @@ static size_t vehicle_request(void *context, uint8_t service, const uint8_t *dat
     return obd_simulated_request(&step, service, data, data_len, response, capacity);
 }
 
+static size_t vehicle_request_all(void *context, uint8_t service, const uint8_t *data,
+                                  size_t data_len, uint8_t *buffer, size_t capacity,
+                                  obd_reply_t *replies, size_t max_replies)
+{
+    size_t length = vehicle_request(context, service, data, data_len, buffer, capacity);
+    assert(max_replies > 0);
+    replies[0] = (obd_reply_t){0x7E8, 0, length};
+    return length > 0 ? 1 : 0;
+}
+
+static void check_request_all(void)
+{
+    fake_clock_t clock = {1000, 0};
+    vehicle_t vehicle = {&clock, {0}, {0}, 0};
+    obd_limiter_t limiter;
+    const obd_transport_t inner = {.request = vehicle_request, .context = &vehicle,
+                                   .request_all = vehicle_request_all};
+    const obd_clock_t fake = {fake_now, fake_sleep, &clock};
+    assert(obd_limiter_init(&limiter, inner, fake, 60, 4));
+    obd_transport_t transport = obd_limiter_transport(&limiter);
+    uint8_t buffer[16];
+    obd_reply_t replies[OBD_MAX_ECUS];
+    size_t count = 0;
+    const uint8_t pid = 0x0C;
+    for (unsigned i = 0; i < 6; ++i) {
+        assert(obd_request_all(&transport, 0x01, &pid, 1, buffer, sizeof buffer, replies,
+                               &count) == OBD_OK);
+        assert(count == 1 && replies[0].ecu == 0x7E8);
+    }
+    assert(vehicle.calls == 6);
+    for (unsigned i = 1; i < 6; ++i) {
+        assert(vehicle.start[i] - vehicle.end[i - 1] >= 60);
+    }
+    assert(vehicle.start[4] - vehicle.start[0] >= 1000);
+
+    // Si el transporte no distingue ECU, el limitador tampoco.
+    const obd_transport_t single = {.request = vehicle_request, .context = &vehicle};
+    assert(obd_limiter_init(&limiter, single, fake, 60, 4));
+    transport = obd_limiter_transport(&limiter);
+    assert(obd_request_all(&transport, 0x01, &pid, 1, buffer, sizeof buffer, replies, &count) ==
+           OBD_OK);
+    assert(count == 1 && replies[0].ecu == 0);
+}
+
 static void check_wait(void)
 {
     fake_clock_t clock = {1000, 0};
     vehicle_t vehicle = {&clock, {0}, {0}, 0};
     obd_limiter_t limiter;
-    const obd_transport_t inner = {vehicle_request, &vehicle};
+    const obd_transport_t inner = {.request = vehicle_request, .context = &vehicle};
     const obd_clock_t fake = {fake_now, fake_sleep, &clock};
     assert(obd_limiter_init(&limiter, inner, fake, 60, 4));
 
@@ -102,7 +146,7 @@ static void check_all_paths(uint32_t min_interval_ms, unsigned max_per_second)
     fake_clock_t clock = {5000, 0};
     vehicle_t vehicle = {&clock, {0}, {0}, 0};
     obd_limiter_t limiter;
-    const obd_transport_t inner = {vehicle_request, &vehicle};
+    const obd_transport_t inner = {.request = vehicle_request, .context = &vehicle};
     const obd_clock_t fake = {fake_now, fake_sleep, &clock};
     assert(obd_limiter_init(&limiter, inner, fake, min_interval_ms, max_per_second));
     const obd_transport_t transport = obd_limiter_transport(&limiter);
@@ -113,7 +157,7 @@ static void check_all_paths(uint32_t min_interval_ms, unsigned max_per_second)
     assert(obd_read_vin(&transport, vin) == OBD_OK);
     for (unsigned sample = 0; sample < 20; ++sample) {
         telemetry_sample_t collected;
-        assert(telemetry_collect(&transport, sample, &collected));
+        assert(telemetry_collect(&transport, NULL, sample, &collected));
         dtc_monitor_poll(&monitor, &transport, clock.now);
         // Sin espera entre muestras: el limitador es lo único que frena.
     }
@@ -148,7 +192,7 @@ static void check_long_idle(void)
     fake_clock_t clock = {1000, 0};
     vehicle_t vehicle = {&clock, {0}, {0}, 0};
     obd_limiter_t limiter;
-    const obd_transport_t inner = {vehicle_request, &vehicle};
+    const obd_transport_t inner = {.request = vehicle_request, .context = &vehicle};
     const obd_clock_t fake = {fake_now, fake_sleep, &clock};
     assert(obd_limiter_init(&limiter, inner, fake, 60, 4));
     uint8_t response[8];
@@ -173,7 +217,7 @@ static void check_cancelled(void)
     fake_clock_t clock = {1000, 0};
     vehicle_t vehicle = {&clock, {0}, {0}, 0};
     obd_limiter_t limiter;
-    const obd_transport_t inner = {vehicle_request, &vehicle};
+    const obd_transport_t inner = {.request = vehicle_request, .context = &vehicle};
     const obd_clock_t cancelling = {fake_now, cancelled_sleep, &clock};
     assert(obd_limiter_init(&limiter, inner, cancelling, 60, 4));
     uint8_t response[8];
@@ -194,6 +238,7 @@ static void check_cancelled(void)
 int main(void)
 {
     check_wait();
+    check_request_all();
     check_long_idle();
     check_cancelled();
     check_all_paths(OBD_LIMITER_DEFAULT_MIN_INTERVAL_MS, OBD_LIMITER_DEFAULT_MAX_PER_SECOND);

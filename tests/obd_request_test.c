@@ -33,7 +33,7 @@ static size_t mock_request(void *context, uint8_t service, const uint8_t *data, 
 static obd_status_t run(mock_t *mock, uint8_t service, const uint8_t *data, size_t data_len,
                         uint8_t *response, size_t capacity, size_t *length)
 {
-    const obd_transport_t transport = {mock_request, mock};
+    const obd_transport_t transport = {.request = mock_request, .context = mock};
     return obd_request(&transport, service, data, data_len, response, capacity, length);
 }
 
@@ -135,7 +135,7 @@ static void check_request_pid(void)
 
     const uint8_t ok[] = {0x41, 0x0D, 0x34};
     mock_t mock = {.reply = ok, .reply_len = sizeof ok};
-    const obd_transport_t transport = {mock_request, &mock};
+    const obd_transport_t transport = {.request = mock_request, .context = &mock};
     assert(obd_request_pid(&transport, 0x0D, response, sizeof response, &length) == OBD_OK);
     assert(mock.service == 0x01 && mock.data_len == 1 && mock.data[0] == 0x0D);
     assert(length == 3);
@@ -143,24 +143,111 @@ static void check_request_pid(void)
     // Truncada: falta el eco del PID.
     const uint8_t no_pid[] = {0x41};
     mock_t truncated = {.reply = no_pid, .reply_len = sizeof no_pid};
-    const obd_transport_t truncated_transport = {mock_request, &truncated};
+    const obd_transport_t truncated_transport = {.request = mock_request, .context = &truncated};
     assert(obd_request_pid(&truncated_transport, 0x0D, response, sizeof response, &length) ==
            OBD_ERR_MALFORMED);
 
     // Eco de otro PID.
     const uint8_t other_pid[] = {0x41, 0x05, 0x7E};
     mock_t other = {.reply = other_pid, .reply_len = sizeof other_pid};
-    const obd_transport_t other_transport = {mock_request, &other};
+    const obd_transport_t other_transport = {.request = mock_request, .context = &other};
     assert(obd_request_pid(&other_transport, 0x0D, response, sizeof response, &length) ==
            OBD_ERR_MALFORMED);
+}
+
+// Transporte de varias ECU: devuelve respuestas fijas.
+typedef struct {
+    const uint8_t *bytes;
+    size_t length;
+    const obd_reply_t *replies;
+    size_t count;
+    unsigned calls;
+} many_t;
+
+static size_t many_request(void *context, uint8_t service, const uint8_t *data, size_t data_len,
+                           uint8_t *buffer, size_t capacity, obd_reply_t *replies,
+                           size_t max_replies)
+{
+    many_t *many = context;
+    (void)service;
+    (void)data;
+    (void)data_len;
+    ++many->calls;
+    assert(many->length <= capacity && many->count <= max_replies);
+    memcpy(buffer, many->bytes, many->length);
+    memcpy(replies, many->replies, many->count * sizeof *replies);
+    return many->count;
+}
+
+static void check_request_all(void)
+{
+    uint8_t buffer[32];
+    obd_reply_t replies[OBD_MAX_ECUS];
+    size_t count = 99;
+
+    // Se quedan las positivas.
+    const uint8_t bytes[] = {0x43, 0x00, 0x7F, 0x03, 0x11, 0x43, 0x01, 0x01, 0x33};
+    const obd_reply_t three[] = {{0x7E8, 0, 2}, {0x7E9, 2, 3}, {0x7EA, 5, 4}};
+    many_t many = {bytes, sizeof bytes, three, 3, 0};
+    const obd_transport_t transport = {
+        .request = mock_request, .context = &many, .request_all = many_request};
+    assert(obd_request_all(&transport, 0x03, NULL, 0, buffer, sizeof buffer, replies, &count) ==
+           OBD_OK);
+    assert(count == 2 && replies[0].ecu == 0x7E8 && replies[1].ecu == 0x7EA);
+    assert(replies[1].offset == 5 && replies[1].length == 4);
+
+    // Todas negativas: se informan todas.
+    const uint8_t refused[] = {0x7F, 0x0A, 0x11, 0x7F, 0x0A, 0x12};
+    const obd_reply_t two[] = {{0x7E8, 0, 3}, {0x7E9, 3, 3}};
+    many = (many_t){refused, sizeof refused, two, 2, 0};
+    assert(obd_request_all(&transport, 0x0A, NULL, 0, buffer, sizeof buffer, replies, &count) ==
+           OBD_ERR_NEGATIVE);
+    assert(count == 2 && replies[1].ecu == 0x7E9);
+
+    // Una que no corresponde invalida la lectura entera.
+    const uint8_t wrong[] = {0x43, 0x00, 0x47, 0x00};
+    const obd_reply_t pair[] = {{0x7E8, 0, 2}, {0x7E9, 2, 2}};
+    many = (many_t){wrong, sizeof wrong, pair, 2, 0};
+    assert(obd_request_all(&transport, 0x03, NULL, 0, buffer, sizeof buffer, replies, &count) ==
+           OBD_ERR_MALFORMED);
+    assert(count == 0);
+
+    // Nadie respondió.
+    many = (many_t){wrong, 0, pair, 0, 0};
+    assert(obd_request_all(&transport, 0x03, NULL, 0, buffer, sizeof buffer, replies, &count) ==
+           OBD_ERR_NO_RESPONSE);
+
+    // La política se aplica antes de enviar.
+    many.calls = 0;
+    assert(obd_request_all(&transport, 0x04, NULL, 0, buffer, sizeof buffer, replies, &count) ==
+           OBD_ERR_REJECTED);
+    assert(many.calls == 0);
+
+    // Un transporte que no distingue ECU: una sola respuesta.
+    mock_t mock = {.reply = bytes, .reply_len = 2};
+    const obd_transport_t single = {.request = mock_request, .context = &mock};
+    assert(obd_request_all(&single, 0x03, NULL, 0, buffer, sizeof buffer, replies, &count) ==
+           OBD_OK);
+    assert(count == 1 && replies[0].ecu == 0 && replies[0].offset == 0 && replies[0].length == 2);
+    mock_t overflow = {.reply = bytes, .reply_len = sizeof bytes};
+    const obd_transport_t bad = {.request = mock_request, .context = &overflow};
+    assert(obd_request_all(&bad, 0x03, NULL, 0, buffer, 4, replies, &count) ==
+           OBD_ERR_MALFORMED);
+
+    assert(obd_request_all(&single, 0x03, NULL, 0, buffer, 0, replies, &count) ==
+           OBD_ERR_ARGUMENT);
+    assert(obd_request_all(&single, 0x03, NULL, 0, buffer, sizeof buffer, NULL, &count) ==
+           OBD_ERR_ARGUMENT);
+    assert(obd_request_all(NULL, 0x03, NULL, 0, buffer, sizeof buffer, replies, &count) ==
+           OBD_ERR_ARGUMENT);
 }
 
 static void check_arguments(void)
 {
     const uint8_t reply[] = {0x41, 0x0C, 0x1A, 0xF8};
     mock_t mock = {.reply = reply, .reply_len = sizeof reply};
-    const obd_transport_t transport = {mock_request, &mock};
-    const obd_transport_t empty = {NULL, NULL};
+    const obd_transport_t transport = {.request = mock_request, .context = &mock};
+    const obd_transport_t empty = {.request = NULL, .context = NULL};
     const uint8_t data[OBD_MAX_REQUEST_DATA + 1] = {0};
     uint8_t response[4];
     size_t length;
@@ -184,7 +271,7 @@ static void check_arguments(void)
 static void check_simulated(void)
 {
     unsigned step = 16;
-    const obd_transport_t transport = {obd_simulated_request, &step};
+    const obd_transport_t transport = {.request = obd_simulated_request, .context = &step};
     uint8_t response[8];
     size_t length = 0;
     double rpm = 0.0;
@@ -215,6 +302,7 @@ int main(void)
     check_negative_response();
     check_bad_responses();
     check_request_pid();
+    check_request_all();
     check_arguments();
     check_simulated();
     return 0;

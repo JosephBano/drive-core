@@ -60,6 +60,8 @@ export interface DeviceStatusV1 {
   vin?: string;
   /** Ausente hasta que el adaptador detecta el protocolo. */
   protocol?: ObdProtocolId;
+  /** PIDs del servicio 01 que implementa el vehículo, en hexadecimal; ausente si no los informó. */
+  supported_pids?: string[];
 }
 
 export interface TripSummary {

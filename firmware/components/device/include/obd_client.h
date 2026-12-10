@@ -13,6 +13,7 @@
 #include "elm327.h"
 #include "elm327_session.h"
 #include "obd_limiter.h"
+#include "obd_pids.h"
 #include "power_monitor.h"
 #include "protocol_memory.h"
 #include "telemetry.h"
@@ -48,6 +49,9 @@ typedef struct {
     elm327_session_t session;
     obd_limiter_t limiter;
     obd_transport_t transport; // limitado: todo lo que va al vehículo pasa por aquí
+    obd_pids_t pids;           // soportados; se descubren al conectar
+    bool pids_settled;         // ya no hace falta preguntar por ellos en esta conexión
+    bool warned_partial;       // ya se avisó que faltan datos para telemetry-v2
     dtc_monitor_t dtc;
     power_monitor_t power;
     power_state_t power_state; // último estado registrado

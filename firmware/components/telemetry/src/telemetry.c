@@ -4,20 +4,27 @@
 #include <stdio.h>
 #include <string.h>
 
-bool telemetry_collect(const obd_transport_t *transport, unsigned sequence, telemetry_sample_t *sample)
+bool telemetry_collect(const obd_transport_t *transport, const obd_pids_t *pids,
+                       unsigned sequence, telemetry_sample_t *sample)
 {
     if (!transport || !transport->request || !sample) {
         return false;
     }
 
-    const uint8_t pids[] = {0x0C, 0x0D, 0x05};
-    double values[sizeof pids];
+    // Las RPM (la primera) se piden siempre: de ellas depende el reposo.
+    const uint8_t wanted[] = {0x0C, 0x0D, 0x05};
+    double values[sizeof wanted] = {0};
+    bool partial = false;
 
-    for (size_t i = 0; i < sizeof pids; ++i) {
+    for (size_t i = 0; i < sizeof wanted; ++i) {
         uint8_t response[4];
         size_t length;
-        if (obd_request_pid(transport, pids[i], response, sizeof response, &length) != OBD_OK ||
-            !obd_decode(pids[i], response, length, &values[i])) {
+        if (i > 0 && !obd_pid_supported(pids, wanted[i])) {
+            partial = true;
+            continue;
+        }
+        if (obd_request_pid(transport, wanted[i], response, sizeof response, &length) != OBD_OK ||
+            !obd_decode(wanted[i], response, length, &values[i])) {
             return false;
         }
     }
@@ -28,18 +35,19 @@ bool telemetry_collect(const obd_transport_t *transport, unsigned sequence, tele
     sample->coolant_c = values[2];
     sample->has_battery_v = false;
     sample->battery_v = 0.0;
+    sample->partial = partial;
     return true;
 }
 
 bool telemetry_collect_simulated(unsigned step, telemetry_sample_t *sample)
 {
-    const obd_transport_t transport = {obd_simulated_request, &step};
-    return telemetry_collect(&transport, step, sample);
+    const obd_transport_t transport = {.request = obd_simulated_request, .context = &step};
+    return telemetry_collect(&transport, NULL, step, sample);
 }
 
 int telemetry_format_json(const telemetry_sample_t *sample, char *buffer, size_t size)
 {
-    if (!sample || !buffer || size == 0) {
+    if (!sample || sample->partial || !buffer || size == 0) {
         return -1;
     }
 
@@ -66,7 +74,7 @@ int telemetry_format_json_v2(const telemetry_sample_t *sample, const char *sourc
                              const gnss_fix_t *gnss, const char *dtcs, size_t dtc_count,
                              char *buffer, size_t size)
 {
-    if (!sample || !source || (strcmp(source, "simulated") != 0 && strcmp(source, "obd2") != 0) ||
+    if (!sample || sample->partial || !source || (strcmp(source, "simulated") != 0 && strcmp(source, "obd2") != 0) ||
         (dtc_count > 0 && !dtcs) || (!buffer && size > 0) ||
         (sample->has_battery_v && !(sample->battery_v >= 0.0 && sample->battery_v <= 40.0))) {
         return -1;
@@ -115,9 +123,9 @@ bool telemetry_simulate_v2(unsigned step, uint32_t now_ms, dtc_monitor_t *monito
         return false;
     }
 
-    const obd_transport_t transport = {obd_simulated_request, &step};
+    const obd_transport_t transport = {.request = obd_simulated_request, .context = &step};
     telemetry_sample_t collected;
-    if (!telemetry_collect(&transport, step, &collected)) {
+    if (!telemetry_collect(&transport, NULL, step, &collected)) {
         return false;
     }
     dtc_monitor_poll(monitor, &transport, now_ms);

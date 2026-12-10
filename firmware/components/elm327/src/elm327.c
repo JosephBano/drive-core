@@ -1,4 +1,5 @@
 #include "elm327.h"
+#include "elm327_reply.h"
 #include "obd.h"
 #include "obd_policy.h"
 
@@ -12,7 +13,7 @@ const char *const ELM327_INIT_COMMANDS[] = {
     "ATE0",  // Desactivar eco de comandos
     "ATL0",  // Desactivar saltos de línea extra
     "ATS0",  // Desactivar espacios entre bytes hex
-    "ATH0"   // Ocultar cabeceras de trama CAN/ISO
+    "ATH1"   // Mostrar cabeceras: indican qué ECU responde (elm327_reply)
 };
 
 const size_t ELM327_INIT_COMMAND_COUNT =
@@ -50,16 +51,6 @@ static bool contains_token_ci(const char *haystack, const char *needle)
         }
     }
     return false;
-}
-
-static bool starts_with_ci(const char *text, const char *prefix)
-{
-    for (; *prefix; ++text, ++prefix) {
-        if (toupper((unsigned char)*text) != toupper((unsigned char)*prefix)) {
-            return false;
-        }
-    }
-    return true;
 }
 
 bool elm327_is_ok_response(const char *raw)
@@ -248,16 +239,14 @@ bool elm327_read_voltage(elm327_link_t *link, double *volts)
     return false;
 }
 
-size_t elm327_request(void *context, uint8_t service, const uint8_t *data, size_t data_len,
-                      uint8_t *response, size_t capacity)
+// Envía la solicitud y deja la respuesta en link->raw. Las ECU que respondieron, en orden;
+// 0 si falló (el motivo queda en link->last_status).
+static size_t send_request(elm327_link_t *link, uint8_t service, const uint8_t *data,
+                           size_t data_len, uint32_t ecus[OBD_MAX_ECUS])
 {
     // Servicio + datos en hex, CR y NUL.
     char command[2 * (1 + OBD_MAX_REQUEST_DATA) + 2];
-    // Cabe una respuesta multimarco de unos 100 bytes (DTC de varias ECU, VIN).
-    char raw[256] = {0};
-    size_t length;
-    if (!context || !response || capacity == 0 || data_len > OBD_MAX_REQUEST_DATA ||
-        (data_len > 0 && !data)) {
+    if (!link || data_len > OBD_MAX_REQUEST_DATA || (data_len > 0 && !data)) {
         return 0;
     }
     // Toda solicitud al vehículo pasa por la política antes de enviarse.
@@ -272,154 +261,76 @@ size_t elm327_request(void *context, uint8_t service, const uint8_t *data, size_
     }
     snprintf(command + pos, sizeof command - pos, "\r");
 
-    elm327_link_t *link = context;
     uint32_t timeout = link->searching ? ELM327_TIMEOUT_SEARCH_MS : ELM327_TIMEOUT_OBD_MS;
-    if (!exchange_command(link, command, raw, sizeof raw, timeout)) {
+    memset(link->raw, 0, sizeof link->raw);
+    if (!exchange_command(link, command, link->raw, sizeof link->raw, timeout)) {
         link->last_status = ELM327_ERR_LINK;
         return 0;
     }
-    link->last_status = elm327_parse_hex_response(raw, response, capacity, &length);
+    size_t count = 0;
+    link->last_status = elm327_reply_ecus(link->raw, ecus, OBD_MAX_ECUS, &count);
     // El protocolo queda establecido en cuanto el bus responde (datos o NO DATA).
     if (link->last_status == ELM327_OK || link->last_status == ELM327_ERR_NO_DATA) {
         link->searching = false;
     }
-    return link->last_status == ELM327_OK ? length : 0;
+    return count;
 }
 
-elm327_status_t elm327_parse_hex_response(const char *raw,
-                                          uint8_t *out_bytes,
-                                          size_t max_bytes,
-                                          size_t *out_len)
+size_t elm327_request(void *context, uint8_t service, const uint8_t *data, size_t data_len,
+                      uint8_t *response, size_t capacity)
 {
-    if (!out_len) {
-        return ELM327_ERR_FORMAT;
+    elm327_link_t *link = context;
+    uint32_t ecus[OBD_MAX_ECUS];
+    if (!response || capacity == 0) {
+        return 0;
     }
-    *out_len = 0;
-
-    if (!raw || !out_bytes || max_bytes == 0) {
-        return ELM327_ERR_FORMAT;
-    }
-
-    if (contains_token_ci(raw, "NO DATA")) {
-        return ELM327_ERR_NO_DATA;
-    }
-    if (contains_token_ci(raw, "STOPPED")) {
-        return ELM327_ERR_STOPPED;
-    }
-    if (contains_token_ci(raw, "UNABLE TO CONNECT")) {
-        return ELM327_ERR_UNABLE_TO_CONNECT;
-    }
-    if ((contains_token_ci(raw, "BUS INIT") && contains_token_ci(raw, "ERROR")) ||
-        contains_token_ci(raw, "CAN ERROR") ||
-        contains_token_ci(raw, "BUS ERROR") || contains_token_ci(raw, "DATA ERROR")) {
-        return ELM327_ERR_BUS_ERROR;
-    }
-    if (strchr(raw, '?') != NULL) {
-        return ELM327_ERR_UNKNOWN_CMD;
-    }
-
-    // Procesa línea por línea para omitir líneas informativas como "SEARCHING..."
-    const char *p = raw;
-    size_t count = 0;
-    int pending_hi = -1;
-    // CAN multimarco (ISO-TP) con ATH0: "014" (total de bytes en hex) y marcos "N:".
-    long multiframe_total = -1;
-    unsigned next_frame = 0;
-
-    while (*p != '\0') {
-        // Encontrar el final de la línea actual
-        const char *line_start = p;
-        while (*p != '\0' && *p != '\r' && *p != '\n') {
-            ++p;
+    size_t count = send_request(link, service, data, data_len, ecus);
+    size_t length = 0;
+    // La primera positiva; si ninguna lo es, se vuelve a la primera.
+    for (size_t i = 0; i <= count && count > 0; ++i) {
+        link->last_status =
+            elm327_reply_from(link->raw, ecus[i % count], response, capacity, &length);
+        if (link->last_status != ELM327_OK) {
+            return 0;
         }
-        const char *line_end = p;
-        while (*p == '\r' || *p == '\n') {
-            ++p;
-        }
-
-        // Recortar espacios y prompts '>' al inicio y final
-        while (line_start < line_end &&
-               (isspace((unsigned char)*line_start) || *line_start == '>')) {
-            ++line_start;
-        }
-        while (line_end > line_start &&
-               (isspace((unsigned char)line_end[-1]) || line_end[-1] == '>')) {
-            --line_end;
-        }
-
-        if (line_start == line_end) {
-            continue;
-        }
-
-        // Omitir línea "SEARCHING..."
-        size_t len = (size_t)(line_end - line_start);
-        if (len >= 9 &&
-            toupper((unsigned char)line_start[0]) == 'S' &&
-            toupper((unsigned char)line_start[1]) == 'E' &&
-            toupper((unsigned char)line_start[2]) == 'A') {
-            continue;
-        }
-
-        // Omitir "BUS INIT: ...OK" (ATSP3/4/5); "...ERROR" ya se detectó arriba.
-        if (len >= 8 && starts_with_ci(line_start, "BUS INIT")) {
-            continue;
-        }
-        if (len == 3 && count == 0 && multiframe_total < 0 && hex_value(line_start[0]) >= 0 &&
-            hex_value(line_start[1]) >= 0 && hex_value(line_start[2]) >= 0) {
-            multiframe_total = (hex_value(line_start[0]) << 8) |
-                               (hex_value(line_start[1]) << 4) | hex_value(line_start[2]);
-            if ((size_t)multiframe_total > max_bytes) {
-                return ELM327_ERR_OVERFLOW;
-            }
-            continue;
-        }
-        if (len >= 2 && line_start[1] == ':') {
-            // Marco numerado: exige la cabecera y la secuencia 0..F, 0..F...
-            if (multiframe_total < 0 || hex_value(line_start[0]) != (int)(next_frame % 16)) {
-                return ELM327_ERR_FORMAT;
-            }
-            ++next_frame;
-            line_start += 2;
-        } else if (multiframe_total >= 0) {
-            return ELM327_ERR_FORMAT;
-        }
-
-        for (const char *c = line_start; c < line_end; ++c) {
-            if (isspace((unsigned char)*c)) {
-                if (pending_hi >= 0) {
-                    return ELM327_ERR_FORMAT;
-                }
-                continue;
-            }
-            int nib = hex_value(*c);
-            if (nib < 0) {
-                return ELM327_ERR_FORMAT;
-            }
-            if (pending_hi < 0) {
-                pending_hi = nib;
-            } else if (multiframe_total >= 0 && count >= (size_t)multiframe_total) {
-                pending_hi = -1; // relleno del último marco
-            } else {
-                if (count >= max_bytes) {
-                    return ELM327_ERR_OVERFLOW;
-                }
-                out_bytes[count++] = (uint8_t)((pending_hi << 4) | nib);
-                pending_hi = -1;
-            }
-        }
-
-        if (pending_hi >= 0) {
-            return ELM327_ERR_FORMAT;
+        if (i == count || response[0] != OBD_NEGATIVE_RESPONSE) {
+            break;
         }
     }
+    return length;
+}
 
-    if (multiframe_total >= 0 && (next_frame == 0 || count < (size_t)multiframe_total)) {
-        return ELM327_ERR_FORMAT;
+size_t elm327_request_all(void *context, uint8_t service, const uint8_t *data, size_t data_len,
+                          uint8_t *buffer, size_t capacity, obd_reply_t *replies,
+                          size_t max_replies)
+{
+    elm327_link_t *link = context;
+    uint32_t ecus[OBD_MAX_ECUS];
+    if (!buffer || !replies) {
+        return 0;
     }
-    if (count == 0) {
-        return ELM327_ERR_EMPTY;
+    size_t count = send_request(link, service, data, data_len, ecus);
+    size_t used = 0;
+    if (count > max_replies) {
+        link->last_status = ELM327_ERR_OVERFLOW;
+        return 0;
     }
+    for (size_t i = 0; i < count; ++i) {
+        size_t length = 0;
+        link->last_status =
+            elm327_reply_from(link->raw, ecus[i], buffer + used, capacity - used, &length);
+        if (link->last_status != ELM327_OK) {
+            return 0;
+        }
+        replies[i] = (obd_reply_t){ecus[i], used, length};
+        used += length;
+    }
+    return count;
+}
 
-    *out_len = count;
-    return ELM327_OK;
+obd_transport_t elm327_transport(elm327_link_t *link)
+{
+    const obd_transport_t transport = {
+        .request = elm327_request, .context = link, .request_all = elm327_request_all};
+    return transport;
 }

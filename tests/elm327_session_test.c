@@ -47,7 +47,7 @@ static void expect_init(script_t *script, const char *select)
     expect(script, "ATE0\r", "OK\r\r>");
     expect(script, "ATL0\r", "OK\r\r>");
     expect(script, "ATS0\r", "OK\r\r>");
-    expect(script, "ATH0\r", "OK\r\r>");
+    expect(script, "ATH1\r", "OK\r\r>");
     expect(script, select, "OK\r\r>");
 }
 
@@ -89,7 +89,7 @@ static void check_backoff(void)
     expect_init(&script, "ATSP0\r");
     assert(elm327_session_ensure(&session, now));
     assert(session.connected && session.failures == 5);
-    expect(&script, "010C\r", "SEARCHING...\r410C0C62\r\r>");
+    expect(&script, "010C\r", "SEARCHING...\r84F111410C0C6241\r\r>");
     assert(sample(&link, 0x0C));
     elm327_session_report(&session, true, now);
     assert(session.failures == 0);
@@ -109,7 +109,7 @@ static void check_lost_connection(void)
     assert(elm327_session_ensure(&session, 10)); // ya conectada: no repite la inicialización
 
     // NO DATA en un PID no es pérdida de conexión.
-    expect(&script, "010C\r", "BUS INIT: ...OK\r410C0C62\r\r>");
+    expect(&script, "010C\r", "BUS INIT: ...OK\r84F111410C0C6241\r\r>");
     expect(&script, "01A6\r", "NO DATA\r\r>");
     assert(sample(&link, 0x0C) && !sample(&link, 0xA6));
     elm327_session_report(&session, false, 1000);
@@ -142,7 +142,7 @@ static void check_lost_connection(void)
     expect(&script, "ATE0\r", "OK\r>");
     expect(&script, "ATL0\r", "OK\r>");
     expect(&script, "ATS0\r", "OK\r>");
-    expect(&script, "ATH0\r", "OK\r>");
+    expect(&script, "ATH1\r", "OK\r>");
     expect(&script, "ATSPA5\r", "?\r>");
     assert(!elm327_session_ensure(&session, 10000));
     assert(session.failures == 4);
@@ -153,21 +153,21 @@ static void check_identify(void)
 {
     script_t script = {.count = 0};
     elm327_link_t link = ELM327_LINK(script_exchange, &script);
-    const obd_transport_t transport = {elm327_request, &link};
+    const obd_transport_t transport = {.request = elm327_request, .context = &link};
     elm327_session_t session;
     elm327_session_init(&session, &link, ELM327_PROTOCOL_UNKNOWN, 1000, 60000);
 
     expect_init(&script, "ATSP0\r");
     assert(elm327_session_ensure(&session, 0));
-    expect(&script, "010C\r", "SEARCHING...\r410C0C62\r\r>");
+    expect(&script, "010C\r", "SEARCHING...\r84F111410C0C6241\r\r>");
     assert(sample(&link, 0x0C));
     elm327_session_report(&session, true, 100);
 
     // Tras la primera muestra: ATDPN y VIN (línea K).
     expect(&script, "ATDPN\r", "A5\r\r>");
     expect(&script, "0902\r",
-           "49020100000031\r49020244344750\r49020330305235\r"
-           "49020435423132\r49020533343536\r\r>");
+           "87F1114902010000003106\r87F11149020244344750E5\r87F11149020330305235BE\r"
+           "87F11149020435423132B2\r87F11149020533343536AB\r\r>");
     assert(elm327_session_identify(&session, &transport));
     assert(session.identified && session.protocol == ELM327_PROTOCOL_ISO14230_4_KWP_FAST);
     assert(strcmp(session.vin, "1D4GP00R55B123456") == 0);

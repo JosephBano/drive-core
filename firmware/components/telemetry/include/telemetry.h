@@ -4,6 +4,7 @@
 #include "dtc_monitor.h"
 #include "gnss.h"
 #include "obd.h"
+#include "obd_pids.h"
 
 typedef struct {
     unsigned sequence;
@@ -14,16 +15,22 @@ typedef struct {
     // completa quien tenga acceso al adaptador; telemetry_collect lo deja ausente.
     bool has_battery_v;
     double battery_v;
+    // El vehículo no informa la velocidad o la temperatura: quedan en cero y la muestra no
+    // se puede serializar (telemetry-v1 y v2 las exigen).
+    bool partial;
 } telemetry_sample_t;
 
-// Lee RPM, velocidad y temperatura. Solo modifica sample si las tres lecturas son válidas
-// (y entonces deja el voltaje ausente).
-bool telemetry_collect(const obd_transport_t *transport, unsigned sequence, telemetry_sample_t *sample);
+// Lee RPM, velocidad y temperatura; estas dos, solo si el vehículo las soporta (pids NULL o
+// desconocido = se piden). Solo modifica sample si todas las lecturas son válidas (y entonces
+// deja el voltaje ausente).
+bool telemetry_collect(const obd_transport_t *transport, const obd_pids_t *pids,
+                       unsigned sequence, telemetry_sample_t *sample);
 
 // Obtiene una muestra simulada decodificada a partir del paso indicado.
 bool telemetry_collect_simulated(unsigned step, telemetry_sample_t *sample);
 
-// Serializa una muestra simulada según el contrato telemetry-v1, sin salto de línea.
+// Serializa una muestra simulada según el contrato telemetry-v1, sin salto de línea. -1 si
+// está incompleta.
 int telemetry_format_json(const telemetry_sample_t *sample, char *buffer, size_t size);
 
 // Serializa una muestra según telemetry-v2, sin salto de línea. source es "simulated"

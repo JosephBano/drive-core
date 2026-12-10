@@ -15,6 +15,16 @@ enum {
     NRC_SUBFUNCTION_NOT_SUPPORTED = 0x12
 };
 
+// Positiva, negativa o inválida, según el servicio pedido.
+static obd_status_t classify(uint8_t service, const uint8_t *response, size_t length)
+{
+    if (response[0] == OBD_NEGATIVE_RESPONSE) {
+        return length < 3 || response[1] != service ? OBD_ERR_MALFORMED : OBD_ERR_NEGATIVE;
+    }
+    return response[0] == (uint8_t)(service + POSITIVE_RESPONSE_OFFSET) ? OBD_OK
+                                                                        : OBD_ERR_MALFORMED;
+}
+
 obd_status_t obd_request(const obd_transport_t *transport, uint8_t service, const uint8_t *data,
                          size_t data_len, uint8_t *response, size_t capacity, size_t *length)
 {
@@ -37,18 +47,67 @@ obd_status_t obd_request(const obd_transport_t *transport, uint8_t service, cons
     if (received > capacity) {
         return OBD_ERR_MALFORMED;
     }
-    if (response[0] == OBD_NEGATIVE_RESPONSE) {
-        if (received < 3 || response[1] != service) {
-            return OBD_ERR_MALFORMED;
-        }
+    obd_status_t status = classify(service, response, received);
+    if (status != OBD_ERR_MALFORMED) {
         *length = received;
-        return OBD_ERR_NEGATIVE;
     }
-    if (response[0] != (uint8_t)(service + POSITIVE_RESPONSE_OFFSET)) {
+    return status;
+}
+
+obd_status_t obd_request_all(const obd_transport_t *transport, uint8_t service,
+                             const uint8_t *data, size_t data_len, uint8_t *buffer,
+                             size_t capacity, obd_reply_t replies[OBD_MAX_ECUS], size_t *count)
+{
+    if (count) {
+        *count = 0;
+    }
+    if (!count || !replies) {
+        return OBD_ERR_ARGUMENT;
+    }
+    if (!transport || !transport->request_all) {
+        size_t length = 0;
+        obd_status_t status =
+            obd_request(transport, service, data, data_len, buffer, capacity, &length);
+        if (status == OBD_OK || status == OBD_ERR_NEGATIVE) {
+            replies[0] = (obd_reply_t){0, 0, length};
+            *count = 1;
+        }
+        return status;
+    }
+    if ((data_len > 0 && !data) || data_len > OBD_MAX_REQUEST_DATA || !buffer ||
+        capacity == 0) {
+        return OBD_ERR_ARGUMENT;
+    }
+    if (!obd_policy_authorize(service)) {
+        return OBD_ERR_REJECTED;
+    }
+
+    size_t received = transport->request_all(transport->context, service, data, data_len, buffer,
+                                             capacity, replies, OBD_MAX_ECUS);
+    if (received == 0) {
+        return OBD_ERR_NO_RESPONSE;
+    }
+    if (received > OBD_MAX_ECUS) {
         return OBD_ERR_MALFORMED;
     }
-    *length = received;
-    return OBD_OK;
+    // Las positivas se juntan al principio; si no hay ninguna, quedan todas.
+    size_t positive = 0;
+    for (size_t i = 0; i < received; ++i) {
+        const obd_reply_t reply = replies[i];
+        if (reply.length == 0 || reply.offset > capacity ||
+            reply.length > capacity - reply.offset) {
+            return OBD_ERR_MALFORMED;
+        }
+        obd_status_t status = classify(service, buffer + reply.offset, reply.length);
+        if (status == OBD_ERR_MALFORMED) {
+            return status;
+        }
+        if (status == OBD_OK) {
+            replies[positive++] = reply;
+        }
+    }
+    *count = positive > 0 ? positive : received;
+    return positive > 0 ? OBD_OK : OBD_ERR_NEGATIVE;
 }
 
 obd_status_t obd_request_pid(const obd_transport_t *transport, uint8_t pid, uint8_t *response,

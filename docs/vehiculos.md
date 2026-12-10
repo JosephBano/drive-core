@@ -40,6 +40,10 @@ Observado el 2026-12-09 ([bitácora](bitacora/2026-12-09-aveo-esp8266.md)), con 
 - Con el motor en marcha, `ATRV` 12,0–12,8 V en ralentí y 12,3–12,5 V a 1300–2500 RPM: la carga no sube con las RPM. Pendiente medir el sistema de carga en los bornes.
 - Si el adaptador se desconecta más de 30 s con el motor en marcha, DriveCore entra en reposo; al volver, con estos voltajes, no hay subida que lo despierte. Por eso, en reposo, si el voltaje vuelve tras un corte se consulta RPM una vez.
 
+Observado el 2026-12-10 ([bitácora](bitacora/2026-12-10-aveo-pids.md)):
+
+- PIDs soportados: `01`, `03`–`07`, `0B`–`0F`, `11`, `13`–`15`, `1C`, `21` y `22` (`01 00` → `BE 3E B8 11`, `01 20` → `C0 00 00 00`), todos en la ECU `11`. Los 18 responden, a unos 0,33 s cada uno.
+
 **Tiida 2011.** Si confirma CAN, es el primer vehículo donde probar: TWAI más un transceptor SN65HVD230 en modo listen-only, una captura de 30 segundos y su decodificación con cantools. Si el puerto muestra tráfico difundido, es candidato para evaluar DBC de OpenDBC.
 
 **Picanto 2022.** La lectura legislada debe funcionar a través del gateway. OpenDBC tiene DBC genéricos de Hyundai/Kia, pero el tráfico difundido probablemente no llegue al puerto OBD, así que la captura lo confirma o lo descarta. Los parámetros ampliados se buscarían con `0x22` hacia direcciones físicas (ECU de motor en `7E0`/`7E8`).

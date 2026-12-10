@@ -50,21 +50,16 @@ uint32_t obd_limiter_wait_ms(const obd_limiter_t *limiter, uint32_t now_ms)
     return wait;
 }
 
-size_t obd_limiter_request(void *context, uint8_t service, const uint8_t *data, size_t data_len,
-                           uint8_t *response, size_t capacity)
+// Espera el turno y anota el inicio. false si se canceló: no se consulta al vehículo.
+static bool begin(obd_limiter_t *limiter)
 {
-    obd_limiter_t *limiter = context;
-    if (!limiter) {
-        return 0;
-    }
-
     limiter->cancelled = false;
     uint32_t now = limiter->clock.now_ms(limiter->clock.context);
     for (uint32_t wait = obd_limiter_wait_ms(limiter, now); wait > 0;
          wait = obd_limiter_wait_ms(limiter, now)) {
         if (!limiter->clock.sleep_ms(limiter->clock.context, wait)) {
             limiter->cancelled = true;
-            return 0; // cancelado: no se consulta al vehículo
+            return false;
         }
         now = limiter->clock.now_ms(limiter->clock.context);
     }
@@ -76,16 +71,48 @@ size_t obd_limiter_request(void *context, uint8_t service, const uint8_t *data, 
             ++limiter->start_count;
         }
     }
+    return true;
+}
 
-    size_t length = limiter->inner.request(limiter->inner.context, service, data, data_len,
-                                           response, capacity);
+static void finish(obd_limiter_t *limiter)
+{
     limiter->last_end_ms = limiter->clock.now_ms(limiter->clock.context);
     limiter->has_last = true;
+}
+
+size_t obd_limiter_request(void *context, uint8_t service, const uint8_t *data, size_t data_len,
+                           uint8_t *response, size_t capacity)
+{
+    obd_limiter_t *limiter = context;
+    if (!limiter || !begin(limiter)) {
+        return 0;
+    }
+    size_t length = limiter->inner.request(limiter->inner.context, service, data, data_len,
+                                           response, capacity);
+    finish(limiter);
     return length;
+}
+
+size_t obd_limiter_request_all(void *context, uint8_t service, const uint8_t *data,
+                               size_t data_len, uint8_t *buffer, size_t capacity,
+                               obd_reply_t *replies, size_t max_replies)
+{
+    obd_limiter_t *limiter = context;
+    if (!limiter || !limiter->inner.request_all || !begin(limiter)) {
+        return 0;
+    }
+    size_t count = limiter->inner.request_all(limiter->inner.context, service, data, data_len,
+                                              buffer, capacity, replies, max_replies);
+    finish(limiter);
+    return count;
 }
 
 obd_transport_t obd_limiter_transport(obd_limiter_t *limiter)
 {
-    const obd_transport_t transport = {obd_limiter_request, limiter};
+    const obd_transport_t transport = {
+        .request = obd_limiter_request,
+        .context = limiter,
+        .request_all = limiter && limiter->inner.request_all ? obd_limiter_request_all : NULL,
+    };
     return transport;
 }

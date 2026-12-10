@@ -28,14 +28,16 @@ Devuelve estado actual del dispositivo (refleja lo mismo que la pantalla OLED):
   "pending_trips": 2,
   "active_dtcs": ["P0118"],
   "vin": "1D4GP00R55B123456",
-  "protocol": "iso14230-4-kwp-fast"
+  "protocol": "iso14230-4-kwp-fast",
+  "supported_pids": ["01", "05", "0C", "0D"]
 }
 ```
 
-`vin` y `protocol` son opcionales (cambio compatible dentro de v1):
+`vin`, `protocol` y `supported_pids` son opcionales (cambio compatible dentro de v1):
 
 - `vin` aparece cuando el vehículo responde al servicio `09 02` con un VIN válido de 17 caracteres. Muchos KWP2000 antiguos no lo implementan: el campo se omite, no es un error. **El VIN identifica el vehículo y es dato personal**: el dispositivo y la app lo usan localmente y nunca lo envían a servicios externos.
 - `protocol` aparece cuando el adaptador detectó el protocolo (`ATDPN`, tras la primera respuesta OBD). Valores en `sync-status-v1.schema.json`.
+- `supported_pids` aparece cuando el vehículo informó qué PIDs del servicio `01` implementa (máscaras `01 00`, `01 20`…), unidos los de todas sus ECU. DriveCore solo consulta los de esa lista; si falta, los consulta todos.
 
 ### 2. `GET /api/v1/trips`
 Lista los viajes almacenados en microSD:

@@ -175,7 +175,7 @@ static void check_monitor(void)
     set_reply(&vehicle, 0x03, stored, sizeof stored);
     set_reply(&vehicle, 0x07, pending, sizeof pending);
     set_reply(&vehicle, 0x0A, not_supported, sizeof not_supported);
-    const obd_transport_t transport = {vehicle_request, &vehicle};
+    const obd_transport_t transport = {.request = vehicle_request, .context = &vehicle};
 
     dtc_monitor_t monitor;
     dtc_monitor_init(&monitor, 60000, 5000);
@@ -244,7 +244,7 @@ static void check_monitor_wraparound_and_limits(void)
     set_reply(&vehicle, 0x03, many, sizeof many);
     set_reply(&vehicle, 0x07, empty07, sizeof empty07);
     set_reply(&vehicle, 0x0A, empty0a, sizeof empty0a);
-    const obd_transport_t transport = {vehicle_request, &vehicle};
+    const obd_transport_t transport = {.request = vehicle_request, .context = &vehicle};
 
     dtc_monitor_t monitor;
     dtc_monitor_init(&monitor, 60000, 5000);
@@ -262,6 +262,69 @@ static void check_monitor_wraparound_and_limits(void)
     assert(!dtc_monitor_poll(&monitor, NULL, 0));
 }
 
+// Varias ECU: respuestas por servicio, una tras otra en el mismo arreglo.
+typedef struct {
+    const uint8_t *bytes;
+    size_t lengths[OBD_MAX_ECUS]; // 0 = fin
+} answer_t;
+
+static size_t ecus_request(void *context, uint8_t service, const uint8_t *data, size_t data_len,
+                           uint8_t *buffer, size_t capacity, obd_reply_t *replies,
+                           size_t max_replies)
+{
+    const answer_t *answers = context; // 03, 07 y 0A
+    const answer_t *answer = &answers[service == 0x03 ? 0 : service == 0x07 ? 1 : 2];
+    (void)data;
+    (void)data_len;
+    size_t used = 0;
+    size_t count = 0;
+    while (count < max_replies && answer->lengths[count] > 0) {
+        size_t length = answer->lengths[count];
+        assert(used + length <= capacity);
+        memcpy(buffer + used, answer->bytes + used, length);
+        replies[count] = (obd_reply_t){0x7E8 + (uint32_t)count, used, length};
+        used += length;
+        ++count;
+    }
+    return count;
+}
+
+static void check_monitor_several_ecus(void)
+{
+    // 03: motor P0118 y P0171; transmisión P0700 y otra vez P0171. 07: ambas sin DTC.
+    // 0A: el motor no lo implementa; la transmisión sí.
+    static const uint8_t stored[] = {0x43, 0x02, 0x01, 0x18, 0x01, 0x71,
+                                     0x43, 0x02, 0x07, 0x00, 0x01, 0x71};
+    static const uint8_t pending[] = {0x47, 0x00, 0x47, 0x00};
+    static const uint8_t permanent[] = {0x7F, 0x0A, 0x11, 0x4A, 0x01, 0x07, 0x00};
+    answer_t answers[] = {{stored, {6, 6}}, {pending, {2, 2}}, {permanent, {3, 4}}};
+    const obd_transport_t transport = {
+        .request = vehicle_request, .context = answers, .request_all = ecus_request};
+
+    dtc_monitor_t monitor;
+    dtc_monitor_init(&monitor, 60000, 5000);
+    assert(dtc_monitor_poll(&monitor, &transport, 0));
+    assert(monitor.stored.state == DTC_LIST_OK);
+    assert(monitor.stored.count == 3 && monitor.stored.total == 3); // sin repetir P0171
+    assert(strcmp(monitor.stored.codes[0], "P0118") == 0);
+    assert(strcmp(monitor.stored.codes[1], "P0171") == 0);
+    assert(strcmp(monitor.stored.codes[2], "P0700") == 0);
+    assert(monitor.pending.state == DTC_LIST_OK && monitor.pending.total == 0);
+    assert(monitor.permanent.state == DTC_LIST_OK && monitor.permanent.count == 1);
+    assert(strcmp(monitor.permanent.codes[0], "P0700") == 0);
+
+    // Si la respuesta de una no se entiende, la lectura falla: no se informa una lista parcial.
+    static const uint8_t garbled[] = {0x43, 0x00, 0x43, 0x05, 0x01};
+    answers[0] = (answer_t){garbled, {2, 3}};
+    // Ninguna implementa el servicio.
+    static const uint8_t refused[] = {0x7F, 0x0A, 0x11, 0x7F, 0x0A, 0x12};
+    answers[2] = (answer_t){refused, {3, 3}};
+    assert(dtc_monitor_poll(&monitor, &transport, 60000));
+    assert(monitor.stored.state == DTC_LIST_OK && monitor.stored.count == 3); // conserva
+    assert(monitor.next_due_ms == 65000);
+    assert(monitor.permanent.state == DTC_LIST_UNSUPPORTED);
+}
+
 int main(void)
 {
     check_decode_kline();
@@ -270,5 +333,6 @@ int main(void)
     check_simulator();
     check_monitor();
     check_monitor_wraparound_and_limits();
+    check_monitor_several_ecus();
     return 0;
 }

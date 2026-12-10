@@ -13,12 +13,36 @@ void elm327_fake_init(elm327_fake_t *fake)
     fake->coolant_c = 90.0;
     fake->voltage_v = 13.8;
     fake->has_voltage = true;
+    fake->masks[0] = "4100BE3EB811";
+    fake->masks[1] = "4120C0000000";
 }
 
 static bool reply(char *response, size_t capacity, const char *text)
 {
     int written = snprintf(response, capacity, "%s\r\r>", text);
     return written >= 0 && (size_t)written < capacity;
+}
+
+// Respuesta OBD: cada línea de text, con cabecera y suma de KWP2000 (ECU 11).
+static bool reply_obd(char *response, size_t capacity, const char *text)
+{
+    char framed[256];
+    size_t pos = 0;
+    for (const char *line = text; *line != '\0';) {
+        size_t digits = strcspn(line, "\r");
+        unsigned length = (unsigned)digits / 2;
+        unsigned sum = (0x80u | length) + 0xF1 + 0x11;
+        for (size_t i = 0; i < digits; i += 2) {
+            unsigned byte;
+            sscanf(line + i, "%2x", &byte);
+            sum += byte;
+        }
+        pos += (size_t)snprintf(framed + pos, sizeof framed - pos, "%s%02XF111%.*s%02X",
+                                pos > 0 ? "\r" : "", 0x80u | length, (int)digits, line,
+                                sum & 0xFF);
+        line += digits + strspn(line + digits, "\r");
+    }
+    return reply(response, capacity, framed);
 }
 
 // Respuesta de 09 02 en KWP: cinco mensajes, el primero con un solo carácter del VIN.
@@ -34,7 +58,7 @@ static bool reply_vin(char *response, size_t capacity)
                                     (unsigned)vin[1 + (frame - 2) * 4 + i]);
         }
     }
-    return reply(response, capacity, text);
+    return reply_obd(response, capacity, text);
 }
 
 bool elm327_fake_reply(elm327_fake_t *fake, const char *command, char *response,
@@ -75,6 +99,10 @@ bool elm327_fake_reply(elm327_fake_t *fake, const char *command, char *response,
     }
 
     ++fake->bus_requests;
+    unsigned pid;
+    if (strlen(cmd) == 4 && sscanf(cmd, "01%2x", &pid) == 1) {
+        ++fake->pid_requests[pid];
+    }
     if (fake->bus_error) {
         return reply(response, capacity, "BUS ERROR");
     }
@@ -82,6 +110,12 @@ bool elm327_fake_reply(elm327_fake_t *fake, const char *command, char *response,
         return reply(response, capacity, "NO DATA");
     }
     char text[32];
+    const char *mask = strcmp(cmd, "0100") == 0   ? fake->masks[0]
+                       : strcmp(cmd, "0120") == 0 ? fake->masks[1]
+                                                  : NULL;
+    if (mask) {
+        return reply_obd(response, capacity, mask);
+    }
     if (strcmp(cmd, "010C") == 0) {
         snprintf(text, sizeof text, "410C%04X", (unsigned)(fake->rpm * 4.0));
     } else if (strcmp(cmd, "010D") == 0) {
@@ -97,7 +131,7 @@ bool elm327_fake_reply(elm327_fake_t *fake, const char *command, char *response,
     } else if (strcmp(cmd, "0A") == 0) {
         snprintf(text, sizeof text, "4A000000000000");
     } else {
-        snprintf(text, sizeof text, "NO DATA");
+        return reply(response, capacity, "NO DATA");
     }
-    return reply(response, capacity, text);
+    return reply_obd(response, capacity, text);
 }

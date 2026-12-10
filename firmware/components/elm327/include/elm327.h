@@ -1,6 +1,8 @@
 #ifndef DRIVECORE_ELM327_H
 #define DRIVECORE_ELM327_H
 
+#include "obd.h"
+
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -29,6 +31,9 @@ typedef enum {
 extern const char *const ELM327_INIT_COMMANDS[];
 extern const size_t ELM327_INIT_COMMAND_COUNT;
 
+// Respuesta más larga que se admite, con cabeceras: unos 100 bytes de DTC de dos ECU.
+#define ELM327_RESPONSE_SIZE 384
+
 typedef struct {
     // Envía command (ya terminado en CR) y lee hasta '>' inclusive, como mucho timeout_ms.
     // La respuesta debe terminar en NUL. Devuelve false ante error, timeout o truncamiento.
@@ -39,6 +44,7 @@ typedef struct {
     bool searching;              // la próxima solicitud OBD puede tardar ELM327_TIMEOUT_SEARCH_MS
     bool link_failed;            // el último intercambio no obtuvo respuesta
     elm327_status_t last_status; // resultado de la última solicitud OBD
+    char raw[ELM327_RESPONSE_SIZE]; // su respuesta; fuera de la pila (4 KB en el ESP8266)
 } elm327_link_t;
 
 // Enlace con el estado en cero: elm327_link_t link = ELM327_LINK(exchange, context);
@@ -86,21 +92,23 @@ const char *elm327_protocol_id(elm327_protocol_t protocol);
 const char *elm327_protocol_label(elm327_protocol_t protocol);
 
 // Reinicia el adaptador (ATZ, hasta ELM327_RESET_ATTEMPTS intentos: recién encendido
-// puede responder "?") y desactiva eco, saltos de línea, espacios y cabeceras.
+// puede responder "?"), desactiva eco, saltos de línea y espacios, y activa las cabeceras.
 bool elm327_initialize(elm327_link_t *link);
 
 // Implementación de obd_transport_t.request. El contexto apunta a un elm327_link_t
 // inicializado. Arma el comando hex con el servicio y los datos; también consulta la
-// política, por si alguien llama al transporte sin pasar por obd_request().
+// política, por si alguien llama al transporte sin pasar por obd_request(). Si responden
+// varias ECU se queda con la primera respuesta positiva, en orden de dirección (el motor).
 size_t elm327_request(void *context, uint8_t service, const uint8_t *data, size_t data_len,
                       uint8_t *response, size_t capacity);
 
-// Extrae el payload OBD-II de una respuesta ASCII sin eco del comando.
-// Admite espacios, separadores CR/LF y el prompt '>'.
-elm327_status_t elm327_parse_hex_response(const char *raw,
-                                          uint8_t *out_bytes,
-                                          size_t max_bytes,
-                                          size_t *out_len);
+// Implementación de obd_transport_t.request_all, con el mismo contexto.
+size_t elm327_request_all(void *context, uint8_t service, const uint8_t *data, size_t data_len,
+                          uint8_t *buffer, size_t capacity, obd_reply_t *replies,
+                          size_t max_replies);
+
+// Transporte OBD sobre el enlace.
+obd_transport_t elm327_transport(elm327_link_t *link);
 
 // Verifica si una respuesta a un comando AT de configuración contiene "OK".
 bool elm327_is_ok_response(const char *raw);

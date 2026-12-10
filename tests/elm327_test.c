@@ -46,15 +46,15 @@ static void check_transport(void)
 {
     const uint8_t rpm = 0x0C;
     const uint8_t vin = 0x02;
-    check_request_command(0x01, &rpm, 1, "010C\r", "41 0C 1A F8\r>", 4);
-    check_request_command(0x03, NULL, 0, "03\r", "43 01 18 00 00 00 00\r>", 7);
-    check_request_command(0x09, &vin, 1, "0902\r", "49 02 01 00\r>", 4);
+    check_request_command(0x01, &rpm, 1, "010C\r", "84F111410C1AF8E5\r>", 4);
+    check_request_command(0x03, NULL, 0, "03\r", "87F11143011800000000E5\r>", 7);
+    check_request_command(0x09, &vin, 1, "0902\r", "84F11149020100D2\r>", 4);
     check_request_command(0x01, &rpm, 1, "010C\r", "NO DATA\r>", 0);
 
     // La respuesta negativa llega intacta a obd_request, que la clasifica.
-    link_mock_t negative = {"01A6\r", "7F 01 12\r>", 0, 0};
+    link_mock_t negative = {"01A6\r", "83F1117F011217\r>", 0, 0};
     elm327_link_t negative_link = ELM327_LINK(mock_exchange, &negative);
-    const obd_transport_t transport = {elm327_request, &negative_link};
+    const obd_transport_t transport = {.request = elm327_request, .context = &negative_link};
     const uint8_t odometer = 0xA6;
     uint8_t response[8];
     size_t length = 0;
@@ -77,7 +77,7 @@ static void check_blocked_services(void)
 {
     link_mock_t mock = {NULL, NULL, 0, 0};
     elm327_link_t link = ELM327_LINK(mock_exchange, &mock);
-    const obd_transport_t transport = {elm327_request, &link};
+    const obd_transport_t transport = {.request = elm327_request, .context = &link};
     uint8_t response[8];
     size_t length;
 
@@ -96,49 +96,59 @@ static void check_blocked_services(void)
     assert(mock.calls == 0);
 }
 
-// CAN multimarco con ATH0: línea con el total de bytes (3 dígitos hex) y luego
-// marcos numerados "N:". El relleno del último marco se descarta.
-static void check_multiframe(void)
+// Motor (7E8) y transmisión (7E9) responden a la misma solicitud.
+static void check_two_ecus(void)
 {
-    uint8_t bytes[32];
-    size_t len = 0;
-    char dtcs[8][6];
+    uint8_t buffer[64];
+    obd_reply_t replies[OBD_MAX_ECUS];
+    size_t count = 0;
+    const uint8_t pid = 0x00;
 
-    assert(elm327_parse_hex_response("00A\r0:430401180300\r1:01330171000000\r\r>", bytes,
-                                     sizeof bytes, &len) == ELM327_OK);
-    assert(len == 10 && bytes[0] == 0x43 && bytes[9] == 0x71);
-    assert(obd_decode_dtcs(bytes, len, dtcs, 8) == 4);
-    assert(strcmp(dtcs[3], "P0171") == 0);
+    // obd_request_all: una respuesta por ECU.
+    link_mock_t masks = {"0100\r", "7E906410098180001\r7E8064100BE3FA813\r\r>", 0, 0};
+    elm327_link_t link = ELM327_LINK(mock_exchange, &masks);
+    obd_transport_t transport = elm327_transport(&link);
+    assert(obd_request_all(&transport, 0x01, &pid, 1, buffer, sizeof buffer, replies, &count) ==
+           OBD_OK);
+    assert(masks.calls == 1 && count == 2);
+    assert(replies[0].ecu == 0x7E8 && replies[0].length == 6);
+    assert(buffer[replies[0].offset + 2] == 0xBE);
+    assert(replies[1].ecu == 0x7E9 && replies[1].length == 6);
+    assert(buffer[replies[1].offset + 2] == 0x98);
 
-    // Con espacios (ATS1) y SEARCHING previo; VIN de 20 bytes en tres marcos.
-    assert(elm327_parse_hex_response("SEARCHING...\r014 \r0: 49 02 01 31 44 34 \r"
-                                     "1: 47 50 30 30 52 35 35 \r2: 42 31 32 33 34 35 36 \r\r>",
-                                     bytes, sizeof bytes, &len) == ELM327_OK);
-    assert(len == 20 && bytes[0] == 0x49 && bytes[19] == 0x36);
+    // Un servicio bloqueado no llega al adaptador.
+    assert(obd_request_all(&transport, 0x04, NULL, 0, buffer, sizeof buffer, replies, &count) ==
+           OBD_ERR_REJECTED);
+    assert(elm327_request_all(&link, 0x04, NULL, 0, buffer, sizeof buffer, replies,
+                              OBD_MAX_ECUS) == 0);
+    assert(masks.calls == 1);
 
-    // Marco fuera de secuencia, marco sin cabecera, cabecera sin marcos o con menos
-    // bytes de los anunciados: formato inválido.
-    assert(elm327_parse_hex_response("00A\r0:430401180300\r2:01330171000000\r>", bytes,
-                                     sizeof bytes, &len) == ELM327_ERR_FORMAT);
-    assert(elm327_parse_hex_response("0:430401180300\r>", bytes, sizeof bytes, &len) ==
-           ELM327_ERR_FORMAT);
-    assert(elm327_parse_hex_response("00A\r>", bytes, sizeof bytes, &len) == ELM327_ERR_FORMAT);
-    assert(elm327_parse_hex_response("014\r0:490201314434\r1:47503030523535\r>", bytes,
-                                     sizeof bytes, &len) == ELM327_ERR_FORMAT);
-    assert(elm327_parse_hex_response("00A\r0:430401180300\r1:01330171000000\r>", bytes, 8,
-                                     &len) == ELM327_ERR_OVERFLOW);
+    // No cabe la segunda: nada a medias.
+    assert(elm327_request_all(&link, 0x01, &pid, 1, buffer, 11, replies, OBD_MAX_ECUS) == 0);
+    assert(link.last_status == ELM327_ERR_OVERFLOW);
 
-    // Más de 16 marcos: la numeración vuelve a 0 después de F.
-    char raw[512];
-    size_t pos = (size_t)snprintf(raw, sizeof raw, "074\r0:%s\r", "490201000000");
-    for (unsigned frame = 1; frame <= 16; ++frame) {
-        pos += (size_t)snprintf(raw + pos, sizeof raw - pos, "%X:%02X000000000000\r",
-                                frame % 16, frame);
-    }
-    snprintf(raw + pos, sizeof raw - pos, ">");
-    uint8_t big[128];
-    assert(elm327_parse_hex_response(raw, big, sizeof big, &len) == ELM327_OK);
-    assert(len == 0x74 && big[6] == 0x01 && big[13] == 0x02 && big[111] == 0x10);
+    // Una lectura simple se queda con una ECU: el motor, aunque llegue después...
+    const uint8_t rpm = 0x0C;
+    uint8_t response[4];
+    size_t length = 0;
+    link_mock_t both = {"010C\r", "7E904410C0FA0\r7E804410C1AF8\r>", 0, 0};
+    elm327_link_t both_link = ELM327_LINK(mock_exchange, &both);
+    transport = elm327_transport(&both_link);
+    assert(obd_request_pid(&transport, rpm, response, sizeof response, &length) == OBD_OK);
+    assert(length == 4 && response[2] == 0x1A && response[3] == 0xF8);
+    // ...salvo que el motor la rechace.
+    link_mock_t negative = {"010C\r", "7E8037F0112\r7E904410C0FA0\r>", 0, 0};
+    elm327_link_t negative_link = ELM327_LINK(mock_exchange, &negative);
+    transport = elm327_transport(&negative_link);
+    assert(obd_request_pid(&transport, rpm, response, sizeof response, &length) == OBD_OK);
+    assert(length == 4 && response[2] == 0x0F);
+    // Si todas la rechazan, es una respuesta negativa.
+    link_mock_t none = {"010C\r", "7E8037F0112\r7E9037F0111\r>", 0, 0};
+    elm327_link_t none_link = ELM327_LINK(mock_exchange, &none);
+    transport = elm327_transport(&none_link);
+    assert(obd_request_pid(&transport, rpm, response, sizeof response, &length) ==
+           OBD_ERR_NEGATIVE);
+    assert(response[2] == 0x12);
 }
 
 // VIN de ejemplo del manual del ELM327 (no corresponde a un vehículo real).
@@ -149,7 +159,7 @@ static void read_vin_from(const char *expected_command, const char *reply, obd_s
 {
     link_mock_t mock = {expected_command, reply, 0, 0};
     elm327_link_t link = ELM327_LINK(mock_exchange, &mock);
-    const obd_transport_t transport = {elm327_request, &link};
+    const obd_transport_t transport = {.request = elm327_request, .context = &link};
     char vin[OBD_VIN_LENGTH + 1] = "basura";
     assert(obd_read_vin(&transport, vin) == expected);
     assert(strcmp(vin, expected_vin) == 0);
@@ -160,30 +170,30 @@ static void check_vin(void)
 {
     // CAN: multimarco con cabecera de 20 bytes (49 02 01 + 17 caracteres).
     read_vin_from("0902\r",
-                  "014\r0: 49 02 01 31 44 34\r1: 47 50 30 30 52 35 35\r"
-                  "2: 42 31 32 33 34 35 36\r\r>",
+                  "7E81014490201314434\r7E82147503030523535\r"
+                  "7E82242313233343536\r\r>",
                   OBD_OK, EXAMPLE_VIN);
 
     // Línea K / KWP2000: 5 mensajes 49 02 <n> con 4 bytes; el primero rellena con 00.
     read_vin_from("0902\r",
-                  "49 02 01 00 00 00 31\r49 02 02 44 34 47 50\r49 02 03 30 30 52 35\r"
-                  "49 02 04 35 42 31 32\r49 02 05 33 34 35 36\r\r>",
+                  "87F1114902010000003106\r87F11149020244344750E5\r87F11149020330305235BE\r"
+                  "87F11149020435423132B2\r87F11149020533343536AB\r\r>",
                   OBD_OK, EXAMPLE_VIN);
 
     // Sin VIN: no es un error, el campo queda ausente.
     read_vin_from("0902\r", "NO DATA\r\r>", OBD_ERR_NO_RESPONSE, "");
-    read_vin_from("0902\r", "7F 09 12\r\r>", OBD_ERR_NEGATIVE, "");
+    read_vin_from("0902\r", "83F1117F09121F\r\r>", OBD_ERR_NEGATIVE, "");
 
     // VIN inválido: 16 caracteres, letras prohibidas (I, O, Q) o mensajes desordenados.
-    read_vin_from("0902\r", "49 02 01 31 44 34 47 50 30 30 52 35 35 42 31 32 33 34 35\r>",
+    read_vin_from("0902\r", "93F111490201314434475030305235354231323334357E\r>",
                   OBD_ERR_MALFORMED, "");
     read_vin_from("0902\r",
-                  "014\r0: 49 02 01 31 44 34\r1: 47 50 30 4F 52 35 35\r"
-                  "2: 42 31 32 33 34 35 36\r\r>",
+                  "7E81014490201314434\r7E8214750304F523535\r"
+                  "7E82242313233343536\r\r>",
                   OBD_ERR_MALFORMED, "");
     read_vin_from("0902\r",
-                  "49 02 01 00 00 00 31\r49 02 03 44 34 47 50\r49 02 02 30 30 52 35\r"
-                  "49 02 04 35 42 31 32\r49 02 05 33 34 35 36\r\r>",
+                  "87F1114902010000003106\r87F11149020344344750E6\r87F11149020230305235BD\r"
+                  "87F11149020435423132B2\r87F11149020533343536AB\r\r>",
                   OBD_ERR_MALFORMED, "");
 
     // Análisis directo de la respuesta.
@@ -284,7 +294,7 @@ static void check_initialize(void)
            {"ATE0\r", "ATE0\rOK\r\r>", ELM327_TIMEOUT_AT_MS},
            {"ATL0\r", "OK\r\r>", ELM327_TIMEOUT_AT_MS},
            {"ATS0\r", "OK\r\r>", ELM327_TIMEOUT_AT_MS},
-           {"ATH0\r", "OK\r\r>", ELM327_TIMEOUT_AT_MS});
+           {"ATH1\r", "OK\r\r>", ELM327_TIMEOUT_AT_MS});
     retry_link.searching = true;
     retry_link.last_status = ELM327_ERR_NO_DATA;
     assert(elm327_initialize(&retry_link));
@@ -294,7 +304,7 @@ static void check_initialize(void)
 
     // El enlace no responde una vez: también cuenta como intento.
     SCRIPT(silent, {"ATZ\r", NULL, 0}, {"ATZ\r", "ELM327 v2.3\r>", 0}, {"ATE0\r", "OK\r>", 0},
-           {"ATL0\r", "OK\r>", 0}, {"ATS0\r", "OK\r>", 0}, {"ATH0\r", "OK\r>", 0});
+           {"ATL0\r", "OK\r>", 0}, {"ATS0\r", "OK\r>", 0}, {"ATH1\r", "OK\r>", 0});
     assert(elm327_initialize(&silent_link));
 
     // Tras ELM327_RESET_ATTEMPTS respuestas inválidas se rinde sin seguir con los ajustes.
@@ -333,7 +343,7 @@ static void check_select_protocol(void)
     SCRIPT(first,
            {"ATSP0\r", "OK\r>", 0},
            {"010C\r", "SEARCHING...\rUNABLE TO CONNECT\r\r>", ELM327_TIMEOUT_SEARCH_MS},
-           {"010C\r", "BUS INIT: ...OK\r410C0C62\r\r>", ELM327_TIMEOUT_SEARCH_MS},
+           {"010C\r", "BUS INIT: ...OK\r84F111410C0C6241\r\r>", ELM327_TIMEOUT_SEARCH_MS},
            {"010C\r", "NO DATA\r\r>", ELM327_TIMEOUT_OBD_MS},
            {"010C\r", NULL, ELM327_TIMEOUT_OBD_MS});
     assert(elm327_select_protocol(&first_link, ELM327_PROTOCOL_UNKNOWN, false));
@@ -348,24 +358,8 @@ static void check_select_protocol(void)
     assert(first.next == first.count);
 }
 
-static void check_bus_init_and_voltage(void)
+static void check_sendable_and_voltage(void)
 {
-    uint8_t bytes[8];
-    size_t len = 0;
-    // Con ATSP3/4/5 el ELM327 informa la inicialización del bus antes de los datos.
-    assert(elm327_parse_hex_response("BUS INIT: ...OK\r410C1AF8\r\r>", bytes, sizeof bytes,
-                                     &len) == ELM327_OK);
-    assert(len == 4 && bytes[0] == 0x41);
-    assert(elm327_parse_hex_response("SEARCHING...\rBUS INIT: OK\r41 0D 34\r>", bytes,
-                                     sizeof bytes, &len) == ELM327_OK);
-    assert(len == 3);
-    assert(elm327_parse_hex_response("BUS INIT: ...ERROR\r\r>", bytes, sizeof bytes, &len) ==
-           ELM327_ERR_BUS_ERROR);
-    assert(elm327_parse_hex_response("BUS INIT: ...OK\r\r>", bytes, sizeof bytes, &len) ==
-           ELM327_ERR_EMPTY);
-    assert(elm327_parse_hex_response("bus init: ...ok\r\r>", bytes, sizeof bytes, &len) ==
-           ELM327_ERR_EMPTY);
-
     // Comandos que se pueden enviar: empiezan por un carácter visible y llevan CR.
     assert(elm327_command_sendable("ATRV\r"));
     const char *unsendable[] = {"", "\r", " \r", "\t\r", " ATRV\r", "ATRV", "\x7F\r"};
@@ -414,15 +408,16 @@ int main(void)
 {
     check_initialize();
     check_select_protocol();
-    check_bus_init_and_voltage();
+    check_sendable_and_voltage();
     check_transport();
+    check_two_ecus();
     check_vin();
     check_protocol();
-    check_multiframe();
     check_blocked_services();
 
     uint8_t bytes[16];
     size_t len = 0;
+    char dtcs[4][6];
 
     // Secuencia AT de inicialización disponible
     assert(ELM327_INIT_COMMAND_COUNT == 5);
@@ -433,58 +428,10 @@ int main(void)
     assert(elm327_is_ok_response("ATE0\r\nOK\r\n>"));
     assert(!elm327_is_ok_response("ERROR\r\n>"));
 
-    // Respuesta con espacios y prompt -> decodificación RPM end-to-end
-    assert(elm327_parse_hex_response("41 0C 1A F8\r\n\r\n>", bytes, sizeof bytes, &len) ==
-           ELM327_OK);
-    assert(len == 4);
-    double rpm = 0.0;
-    assert(obd_decode(0x0C, bytes, len, &rpm));
-    assert(fabs(rpm - 1726.0) < 0.001);
-
-    // Respuesta compacta sin espacios (ATS0) con SEARCHING... previo
-    assert(elm327_parse_hex_response("SEARCHING...\r\n410D34\r\n>", bytes, sizeof bytes, &len) ==
-           ELM327_OK);
-    assert(len == 3);
-    double speed = 0.0;
-    assert(obd_decode(0x0D, bytes, len, &speed));
-    assert(fabs(speed - 52.0) < 0.001);
-
-    // Errores típicos de adaptadores ELM327 / Vgate
-    assert(elm327_parse_hex_response("NO DATA\r\n>", bytes, sizeof bytes, &len) ==
-           ELM327_ERR_NO_DATA);
-    assert(elm327_parse_hex_response("STOPPED\r\n>", bytes, sizeof bytes, &len) ==
-           ELM327_ERR_STOPPED);
-    assert(elm327_parse_hex_response("UNABLE TO CONNECT\r\n>", bytes, sizeof bytes, &len) ==
-           ELM327_ERR_UNABLE_TO_CONNECT);
-    assert(elm327_parse_hex_response("BUS INIT: ...ERROR\r\n>", bytes, sizeof bytes, &len) ==
-           ELM327_ERR_BUS_ERROR);
-    assert(elm327_parse_hex_response("?\r\n>", bytes, sizeof bytes, &len) ==
-           ELM327_ERR_UNKNOWN_CMD);
-    assert(elm327_parse_hex_response("  > ", bytes, sizeof bytes, &len) == ELM327_ERR_EMPTY);
-    assert(elm327_parse_hex_response("41 0C 1", bytes, sizeof bytes, &len) == ELM327_ERR_FORMAT);
-    assert(elm327_parse_hex_response("41 0C 1A F8", bytes, 2, &len) == ELM327_ERR_OVERFLOW);
-
-    // Decodificación DTC servicio 03 formato ISO 9141 / KWP2000 (con padding 00 00)
-    assert(elm327_parse_hex_response("43 01 18 03 00 00 00\r\n>", bytes, sizeof bytes, &len) ==
-           ELM327_OK);
-    char dtcs[4][6];
-    int count = obd_decode_dtcs(bytes, len, dtcs, 4);
-    assert(count == 2);
-    assert(strcmp(dtcs[0], "P0118") == 0);
-    assert(strcmp(dtcs[1], "P0300") == 0);
-
-    // Decodificación DTC servicio 03 formato CAN (0x43 <count> ...)
-    assert(elm327_parse_hex_response("43 02 41 23 C1 00\r\n>", bytes, sizeof bytes, &len) ==
-           ELM327_OK);
-    count = obd_decode_dtcs(bytes, len, dtcs, 4);
-    assert(count == 2);
-    assert(strcmp(dtcs[0], "C0123") == 0);
-    assert(strcmp(dtcs[1], "U0100") == 0);
-
     // Simulador de DTCs
     len = obd_simulate_dtcs(16, bytes, sizeof bytes);
     assert(len == 7);
-    count = obd_decode_dtcs(bytes, len, dtcs, 4);
+    int count = obd_decode_dtcs(bytes, len, dtcs, 4);
     assert(count == 3);
     assert(strcmp(dtcs[0], "P0118") == 0);
 

@@ -103,8 +103,7 @@ bool obd_client_init(obd_client_t *client, const obd_client_config_t *config,
     elm327_session_init(&client->session, &client->link, learned,
                         ELM327_SESSION_BACKOFF_BASE_MS, ELM327_SESSION_BACKOFF_MAX_MS);
 
-    const obd_transport_t elm = {elm327_request, &client->link};
-    if (!obd_limiter_init(&client->limiter, elm, clock, OBD_LIMITER_DEFAULT_MIN_INTERVAL_MS,
+    if (!obd_limiter_init(&client->limiter, elm327_transport(&client->link), clock, OBD_LIMITER_DEFAULT_MIN_INTERVAL_MS,
                           OBD_LIMITER_DEFAULT_MAX_PER_SECOND)) {
         return false;
     }
@@ -136,8 +135,51 @@ static void log_adapter_name(obd_client_t *client)
     }
 }
 
-// Identificación, DTC y la línea de telemetría tras una muestra correcta.
-static void publish_sample(obd_client_t *client, telemetry_sample_t *sample,
+// Una línea por ECU y bloque de 32 PIDs, sin los que solo anuncian el bloque siguiente.
+static void log_pids(const obd_client_t *client)
+{
+    for (size_t i = 0; i < client->pids.ecu_count; ++i) {
+        const obd_ecu_pids_t *ecu = &client->pids.ecus[i];
+        for (unsigned base = 0; base <= UINT8_MAX; base += 0x20) {
+            char list[31 * 3 + 1] = "";
+            size_t pos = 0;
+            for (unsigned pid = base + 1; pid < base + 0x20; ++pid) {
+                if (obd_pid_set_has(&ecu->pids, (uint8_t)pid)) {
+                    pos += (size_t)snprintf(list + pos, sizeof list - pos, " %02X", pid);
+                }
+            }
+            if (pos > 0) {
+                logf_line(client, "PID soportados (ECU %lX):%s", (unsigned long)ecu->ecu, list);
+            }
+        }
+    }
+    if (!client->pids.complete) {
+        logf_line(client, "PID soportados: lista incompleta");
+    }
+}
+
+// Al conectar, antes de la primera muestra. Devuelve false si el bus no responde: pedir la
+// muestra sería otro intento igual de lento.
+static bool discover_pids(obd_client_t *client)
+{
+    if (client->pids_settled) {
+        return true;
+    }
+    obd_status_t status = obd_discover_pids(&client->transport, &client->pids);
+    if (client->limiter.cancelled) {
+        return false; // Ctrl+C, quizá a mitad de las máscaras
+    }
+    if (status == OBD_OK) {
+        client->pids_settled = true;
+        log_pids(client);
+        return true;
+    }
+    return !elm327_session_lost(&client->session);
+}
+
+// Identificación, DTC y la línea de telemetría tras una muestra correcta. Devuelve true si
+// salió la línea.
+static bool publish_sample(obd_client_t *client, telemetry_sample_t *sample,
                            const power_input_t *input)
 {
     client->logged_failures = 0;
@@ -167,6 +209,14 @@ static void publish_sample(obd_client_t *client, telemetry_sample_t *sample,
     }
 
     // contracts/telemetry-v2.schema.json con el serializador del firmware.
+    if (sample->partial) {
+        if (!client->warned_partial) {
+            logf_line(client, "Aviso: el vehículo no informa velocidad o temperatura; "
+                              "sin telemetría v2.");
+            client->warned_partial = true;
+        }
+        return false;
+    }
     int written = telemetry_format_json_v2(sample, "obd2", NULL, client->dtc.stored.codes[0],
                                            client->dtc.stored.count, client->line,
                                            sizeof client->line);
@@ -175,6 +225,7 @@ static void publish_sample(obd_client_t *client, telemetry_sample_t *sample,
     }
     client->last_sample = *sample;
     ++client->sequence;
+    return true;
 }
 
 // Muestra normal o sondeo OBD de reposo. Devuelve true si salió una línea de telemetría.
@@ -201,6 +252,9 @@ static bool sample_vehicle(obd_client_t *client, power_action_t action, uint32_t
     }
     if (!was_connected) {
         client->connected_at_ms = now_ms(client);
+        memset(&client->pids, 0, sizeof client->pids); // podría ser otro vehículo
+        client->pids_settled = false;
+        client->warned_partial = false;
         log_adapter_name(client);
     }
 
@@ -214,7 +268,13 @@ static bool sample_vehicle(obd_client_t *client, power_action_t action, uint32_t
                  OBD_OK &&
              obd_decode(0x0C, response, length, &sample.rpm);
     } else {
-        ok = telemetry_collect(&client->transport, client->sequence, &sample);
+        ok = discover_pids(client) &&
+             telemetry_collect(&client->transport, &client->pids, client->sequence, &sample);
+        if (ok && !client->pids_settled) {
+            // Responde, pero no a las máscaras: se pide todo.
+            client->pids_settled = true;
+            logf_line(client, "PID soportados: desconocidos; se piden todos.");
+        }
     }
     if (!ok && client->limiter.cancelled) {
         return false; // se pidió terminar (Ctrl+C): no es un fallo del vehículo
@@ -237,8 +297,7 @@ static bool sample_vehicle(obd_client_t *client, power_action_t action, uint32_t
     if (action != POWER_ACTION_SAMPLE) {
         return false;
     }
-    publish_sample(client, &sample, &input);
-    return true;
+    return publish_sample(client, &sample, &input);
 }
 
 uint32_t obd_client_step(obd_client_t *client, bool *emitted)

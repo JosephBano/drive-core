@@ -29,7 +29,7 @@ Da a `telemetry-v2` un productor real y deja la seguridad en el código.
 | --- | --- | --- | --- |
 | [x] | M1.1 | [#11](https://github.com/JosephBano/drive-core/issues/11) Formato de definiciones en `vehicle-db/` | #5 |
 | [x] | M1.2 | [#12](https://github.com/JosephBano/drive-core/issues/12) Tabla C generada; adiós al `switch` | #11 |
-| [ ] | M1.3 | [#13](https://github.com/JosephBano/drive-core/issues/13) Descubrimiento de PIDs soportados | #12, #8 |
+| [x] | M1.3 | [#13](https://github.com/JosephBano/drive-core/issues/13) Descubrimiento de PIDs soportados | #12, #8 |
 | [ ] | M1.4 | [#14](https://github.com/JosephBano/drive-core/issues/14) Ampliar el catálogo J1979 | #12 |
 
 ## M2 · Contrato v3

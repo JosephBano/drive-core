@@ -22,13 +22,29 @@ typedef enum {
     OBD_ERR_MALFORMED    // respuesta truncada, desbordada o de otro servicio
 } obd_status_t;
 
+// Como máximo responden 8 ECU a una solicitud (ISO 15765-4).
+#define OBD_MAX_ECUS 8
+
+// Lo que respondió una ECU: su parte del búfer de respuestas.
+typedef struct {
+    uint32_t ecu; // identificador CAN o dirección de origen; 0 si el transporte no la distingue
+    size_t offset;
+    size_t length;
+} obd_reply_t;
+
 typedef struct {
     // Envía servicio + datos y copia la respuesta de aplicación (sin envoltura de
     // transporte) en response. Devuelve su longitud, o cero si falla.
-    // No llamar directamente: obd_request() aplica la política antes.
+    // Si respondieron varias ECU, elige una. No llamar directamente: obd_request() aplica
+    // la política antes.
     size_t (*request)(void *context, uint8_t service, const uint8_t *data, size_t data_len,
                       uint8_t *response, size_t capacity);
     void *context;
+    // Opcional: lo mismo, pero con la respuesta de cada ECU por separado, una tras otra en
+    // buffer. Devuelve cuántas hay, o cero si falla.
+    size_t (*request_all)(void *context, uint8_t service, const uint8_t *data, size_t data_len,
+                          uint8_t *buffer, size_t capacity, obd_reply_t *replies,
+                          size_t max_replies);
 } obd_transport_t;
 
 // Envía una solicitud si la política la permite y valida la respuesta: positiva
@@ -36,6 +52,14 @@ typedef struct {
 // para OBD_OK y OBD_ERR_NEGATIVE, y cero en los demás casos.
 obd_status_t obd_request(const obd_transport_t *transport, uint8_t service, const uint8_t *data,
                          size_t data_len, uint8_t *response, size_t capacity, size_t *length);
+
+// Como obd_request, pero con la respuesta de cada ECU: en CAN, motor y transmisión contestan
+// a menudo a la vez. OBD_OK deja en replies solo las positivas; OBD_ERR_NEGATIVE, si todas lo
+// son, las deja todas. Si alguna no es válida, OBD_ERR_MALFORMED y *count cero: no se informa
+// una lectura a medias. Sin request_all en el transporte, es una sola respuesta.
+obd_status_t obd_request_all(const obd_transport_t *transport, uint8_t service,
+                             const uint8_t *data, size_t data_len, uint8_t *buffer,
+                             size_t capacity, obd_reply_t replies[OBD_MAX_ECUS], size_t *count);
 
 // Servicio 01 para un PID; además exige el eco del PID en la respuesta.
 obd_status_t obd_request_pid(const obd_transport_t *transport, uint8_t pid, uint8_t *response,
@@ -58,7 +82,7 @@ size_t obd_simulated_request(void *context, uint8_t service, const uint8_t *data
 #define OBD_SERVICE_VEHICLE_INFO 0x09
 #define OBD_VIN_LENGTH 17
 
-// Extrae el VIN de una respuesta 49 02 tal como la entrega el ELM327 con ATH0:
+// Extrae el VIN de la respuesta 49 02 de una ECU, sin envoltura de transporte:
 // CAN (49 02 01 + 17 bytes, ya ensamblado) o línea K (5 mensajes 49 02 <1..5> de
 // 4 bytes, con 00 de relleno al inicio). Exige 17 caracteres de A-Z/0-9 sin I, O ni Q.
 // vin recibe el VIN terminado en '\0', o "" si la respuesta no es válida.
@@ -74,10 +98,10 @@ obd_status_t obd_read_vin(const obd_transport_t *transport, char vin[OBD_VIN_LEN
 #define OBD_SERVICE_PENDING_DTCS 0x07
 #define OBD_SERVICE_PERMANENT_DTCS 0x0A
 
-// Decodifica DTC de los servicios 03, 07 y 0A (respuestas 43, 47 y 4A) tal como
-// los entrega el ELM327 con ATH0:
-// - Línea K / J1850: mensajes de 7 bytes (SID + 3 pares, relleno 00 00), uno por
-//   línea; con más de 3 DTC o varias ECU llegan concatenados.
+// Decodifica DTC de los servicios 03, 07 y 0A (respuestas 43, 47 y 4A) de una ECU, sin
+// envoltura de transporte:
+// - Línea K / J1850: mensajes de 7 bytes (SID + 3 pares, relleno 00 00); con más de 3 DTC
+//   llegan varios, concatenados.
 // - CAN (ISO 15765-4): SID + número de DTC + pares, ya ensamblado si es multimarco.
 // 14 bytes que encajan en ambos formatos se rechazan como ambiguos.
 // Cada DTC se formatea como "P0118" (6 bytes con '\0'). Devuelve el total de DTC

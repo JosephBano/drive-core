@@ -96,6 +96,27 @@ int sync_format_status_json(const sync_device_status_t *status, char *buffer, si
             return -1;
         }
     }
+    if (status->supported_pids) {
+        const char *separator = "";
+        if (!append_fmt(buffer, size, &pos, ",\"supported_pids\":[")) {
+            return -1;
+        }
+        for (unsigned pid = 0; pid <= UINT8_MAX; ++pid) {
+            // 00, 20, 40... no son datos: anuncian el bloque siguiente.
+            if (pid % 0x20 == 0 || !obd_pid_set_has(status->supported_pids, (uint8_t)pid)) {
+                continue;
+            }
+            char item[16];
+            snprintf(item, sizeof item, "%s\"%02X\"", separator, pid);
+            if (!append_fmt(buffer, size, &pos, item)) {
+                return -1;
+            }
+            separator = ",";
+        }
+        if (!append_fmt(buffer, size, &pos, "]")) {
+            return -1;
+        }
+    }
     if (!append_fmt(buffer, size, &pos, "}")) {
         return -1;
     }

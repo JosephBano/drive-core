@@ -5,8 +5,8 @@
 enum {
     NRC_SERVICE_NOT_SUPPORTED = 0x11,
     NRC_SUBFUNCTION_NOT_SUPPORTED = 0x12,
-    // Hasta ~9 mensajes de línea K o ~31 DTC en CAN.
-    RESPONSE_CAPACITY = 64
+    // Todas las ECU: hasta ~18 mensajes de línea K o ~62 DTC en CAN.
+    RESPONSE_CAPACITY = 128
 };
 
 void dtc_monitor_init(dtc_monitor_t *monitor, uint32_t interval_ms, uint32_t retry_ms)
@@ -19,17 +19,42 @@ void dtc_monitor_init(dtc_monitor_t *monitor, uint32_t interval_ms, uint32_t ret
     monitor->retry_ms = retry_ms;
 }
 
-// Lee un servicio y actualiza la lista. Devuelve false si la lectura falló y la
-// lista conserva su valor anterior.
+static bool is_not_supported(const uint8_t *negative)
+{
+    return negative[2] == NRC_SERVICE_NOT_SUPPORTED ||
+           negative[2] == NRC_SUBFUNCTION_NOT_SUPPORTED;
+}
+
+// Agrega un código que no esté ya: dos ECU pueden informar el mismo.
+static void add_code(dtc_list_t *list, const char code[6])
+{
+    for (size_t i = 0; i < list->count; ++i) {
+        if (strcmp(list->codes[i], code) == 0) {
+            return;
+        }
+    }
+    if (list->count < DTC_MONITOR_MAX_CODES) {
+        memcpy(list->codes[list->count++], code, sizeof list->codes[0]);
+    }
+    ++list->total;
+}
+
+// Lee un servicio y actualiza la lista con los DTC de todas las ECU. Devuelve false si la
+// lectura falló (aunque sea la de una sola) y la lista conserva su valor anterior.
 static bool read_list(const obd_transport_t *transport, uint8_t service, dtc_list_t *list)
 {
-    uint8_t response[RESPONSE_CAPACITY];
-    size_t length = 0;
+    uint8_t buffer[RESPONSE_CAPACITY];
+    obd_reply_t replies[OBD_MAX_ECUS];
+    size_t count = 0;
     obd_status_t status =
-        obd_request(transport, service, NULL, 0, response, sizeof response, &length);
+        obd_request_all(transport, service, NULL, 0, buffer, sizeof buffer, replies, &count);
 
-    if (status == OBD_ERR_NEGATIVE && (response[2] == NRC_SERVICE_NOT_SUPPORTED ||
-                                       response[2] == NRC_SUBFUNCTION_NOT_SUPPORTED)) {
+    if (status == OBD_ERR_NEGATIVE) {
+        for (size_t i = 0; i < count; ++i) {
+            if (!is_not_supported(buffer + replies[i].offset)) {
+                return false;
+            }
+        }
         list->state = DTC_LIST_UNSUPPORTED;
         list->count = 0;
         list->total = 0;
@@ -39,15 +64,22 @@ static bool read_list(const obd_transport_t *transport, uint8_t service, dtc_lis
         return false;
     }
 
-    char codes[DTC_MONITOR_MAX_CODES][6];
-    int total = obd_decode_dtcs(response, length, codes, DTC_MONITOR_MAX_CODES);
-    if (total < 0) { // obd_request ya verificó que responde el servicio pedido
-        return false;
+    dtc_list_t read = {.state = DTC_LIST_OK};
+    for (size_t i = 0; i < count; ++i) {
+        char codes[DTC_MONITOR_MAX_CODES][6];
+        int total = obd_decode_dtcs(buffer + replies[i].offset, replies[i].length, codes,
+                                    DTC_MONITOR_MAX_CODES);
+        if (total < 0) { // obd_request_all ya verificó que responde el servicio pedido
+            return false;
+        }
+        for (int c = 0; c < total && c < DTC_MONITOR_MAX_CODES; ++c) {
+            add_code(&read, codes[c]);
+        }
+        if (total > DTC_MONITOR_MAX_CODES) {
+            read.total += (size_t)(total - DTC_MONITOR_MAX_CODES);
+        }
     }
-    list->state = DTC_LIST_OK;
-    list->total = (size_t)total;
-    list->count = list->total < DTC_MONITOR_MAX_CODES ? list->total : DTC_MONITOR_MAX_CODES;
-    memcpy(list->codes, codes, list->count * sizeof codes[0]);
+    *list = read;
     return true;
 }
 

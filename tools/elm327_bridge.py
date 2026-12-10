@@ -155,6 +155,13 @@ class RfcommAdapter:
         return b""
 
 
+def kwp_frame(payload):
+    """Línea del ELM327 con cabeceras (ATH1): formato y longitud, destino, ECU 11 y suma."""
+    data = bytes.fromhex(payload)
+    frame = bytes([0x80 | len(data), 0xF1, 0x11]) + data
+    return (frame + bytes([sum(frame) & 0xFF])).hex().upper()
+
+
 class FakeAdapter:
     """ELM327 simulado (KWP rápido, como el V-LINK con el Aveo)."""
 
@@ -214,6 +221,8 @@ class FakeAdapter:
         t = now - self.start
         rpm = 800 + int(200 * (t % 10) / 10)
         values = {
+            "0100": "4100BE3EB811",  # máscaras del Aveo
+            "0120": "4120C0000000",
             "010C": f"410C{rpm * 4:04X}",
             "010D": "410D00",
             "0105": f"4105{90 + 40:02X}",
@@ -226,8 +235,8 @@ class FakeAdapter:
             for frame in range(2, 6):
                 chunk = FAKE_VIN[1 + (frame - 2) * 4: 1 + (frame - 1) * 4]
                 frames.append(f"4902{frame:02X}" + chunk.encode().hex().upper())
-            return "\r".join(frames)
-        return values.get(cmd, "NO DATA")
+            return "\r".join(kwp_frame(frame) for frame in frames)
+        return kwp_frame(values[cmd]) if cmd in values else "NO DATA"
 
     def send(self, data):
         now = time.monotonic()

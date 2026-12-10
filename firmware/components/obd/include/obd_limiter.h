@@ -47,7 +47,12 @@ uint32_t obd_limiter_wait_ms(const obd_limiter_t *limiter, uint32_t now_ms);
 size_t obd_limiter_request(void *context, uint8_t service, const uint8_t *data, size_t data_len,
                            uint8_t *response, size_t capacity);
 
-// Transporte limitado, para usar con obd_request().
+// Implementación de obd_transport_t.request_all; el contexto es el obd_limiter_t.
+size_t obd_limiter_request_all(void *context, uint8_t service, const uint8_t *data,
+                               size_t data_len, uint8_t *buffer, size_t capacity,
+                               obd_reply_t *replies, size_t max_replies);
+
+// Transporte limitado, para usar con obd_request() y obd_request_all().
 obd_transport_t obd_limiter_transport(obd_limiter_t *limiter);
 
 #endif

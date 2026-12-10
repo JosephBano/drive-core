@@ -35,6 +35,15 @@
       "type": "string",
       "pattern": "^[A-HJ-NPR-Z0-9]{17}$"
     },
+    "supported_pids": {
+      "description": "PIDs del servicio 01 que implementa alguna ECU, en hexadecimal y en orden, sin los que solo anuncian otro bloque (00, 20, 40...). Ausente si el vehículo no los informó.",
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "pattern": "^[0-9A-F]{2}$"
+      }
+    },
     "protocol": {
       "description": "Protocolo OBD detectado por el adaptador. Ausente hasta la primera respuesta.",
       "enum": [

@@ -37,9 +37,12 @@ uint32_t elm327_session_backoff_ms(const elm327_session_t *session);
 // el adaptador y elige el protocolo; si falla, programa el siguiente intento.
 bool elm327_session_ensure(elm327_session_t *session, uint32_t now_ms);
 
+// La última solicitud falló porque el enlace cayó o el bus no responde (UNABLE TO CONNECT,
+// BUS ERROR), no por un NO DATA o una respuesta inválida.
+bool elm327_session_lost(const elm327_session_t *session);
+
 // Informa el resultado de una muestra. Una muestra correcta reinicia la espera. Si falló
-// porque el enlace cayó o el bus no responde (UNABLE TO CONNECT, BUS ERROR), la sesión se
-// desconecta; un NO DATA en un PID no cuenta.
+// por elm327_session_lost, la sesión se desconecta; un NO DATA en un PID no cuenta.
 void elm327_session_report(elm327_session_t *session, bool sample_ok, uint32_t now_ms);
 
 // Reposo: suelta la sesión sin contar un fallo. Al despertar se reinicia el adaptador y

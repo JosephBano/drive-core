@@ -39,18 +39,18 @@ static void check_elm327(void)
         {"ATE0\r", "ATE0\rOK\r>"},
         {"ATL0\r", "OK\r>"},
         {"ATS0\r", "OK\r>"},
-        {"ATH0\r", "OK\r>"},
-        {"010C\r", "SEARCHING...\r41 0C 1A F8\r>"},
-        {"010D\r", "410D34\r>"},
-        {"0105\r", "41057E\r>"},
+        {"ATH1\r", "OK\r>"},
+        {"010C\r", "SEARCHING...\r84F111410C1AF8E5\r>"},
+        {"010D\r", "83F111410D3407\r>"},
+        {"0105\r", "83F11141057E49\r>"},
     };
     script_t script = {exchanges, sizeof exchanges / sizeof exchanges[0], 0};
     elm327_link_t link = ELM327_LINK(exchange, &script);
-    const obd_transport_t transport = {elm327_request, &link};
+    const obd_transport_t transport = {.request = elm327_request, .context = &link};
     telemetry_sample_t sample;
 
     assert(elm327_initialize(&link));
-    assert(telemetry_collect(&transport, 7, &sample));
+    assert(telemetry_collect(&transport, NULL, 7, &sample));
     assert(sample.sequence == 7);
     assert(sample.rpm == 1726.0);
     assert(sample.speed_kmh == 52.0);
@@ -61,18 +61,47 @@ static void check_elm327(void)
 static void check_failed_sample(const char *response)
 {
     const exchange_t exchanges[] = {
-        {"010C\r", "410C1AF8\r>"},
+        {"010C\r", "84F111410C1AF8E5\r>"},
         {"010D\r", response},
     };
     script_t script = {exchanges, sizeof exchanges / sizeof exchanges[0], 0};
     elm327_link_t link = ELM327_LINK(exchange, &script);
-    const obd_transport_t transport = {elm327_request, &link};
+    const obd_transport_t transport = {.request = elm327_request, .context = &link};
     telemetry_sample_t sample = {.sequence = 7, .rpm = 800.0, .speed_kmh = 0.0, .coolant_c = 70.0};
 
-    assert(!telemetry_collect(&transport, 8, &sample));
+    assert(!telemetry_collect(&transport, NULL, 8, &sample));
     assert(script.next == script.count);
     assert(sample.sequence == 7 && sample.rpm == 800.0);
     assert(sample.speed_kmh == 0.0 && sample.coolant_c == 70.0);
+}
+
+// Solo se pide lo que el vehículo soporta: sin 05, la muestra queda incompleta y no se puede
+// publicar, porque telemetry-v1 y v2 exigen la temperatura.
+static void check_unsupported_pid(void)
+{
+    const exchange_t exchanges[] = {
+        {"0100\r", "86F1114100001800005B\r>"}, // 0C y 0D
+        {"010C\r", "84F111410C1AF8E5\r>"},
+        {"010D\r", "83F111410D3407\r>"},
+    };
+    script_t script = {exchanges, sizeof exchanges / sizeof exchanges[0], 0};
+    elm327_link_t link = ELM327_LINK(exchange, &script);
+    const obd_transport_t transport = elm327_transport(&link);
+    obd_pids_t pids;
+    telemetry_sample_t sample;
+    char line[320];
+
+    assert(obd_discover_pids(&transport, &pids) == OBD_OK);
+    assert(telemetry_collect(&transport, &pids, 7, &sample));
+    assert(script.next == script.count);
+    assert(sample.partial && sample.rpm == 1726.0 && sample.speed_kmh == 52.0);
+    assert(telemetry_format_json_v2(&sample, "obd2", NULL, NULL, 0, line, sizeof line) == -1);
+    assert(telemetry_format_json(&sample, line, sizeof line) == -1);
+
+    // Con todo soportado la muestra es completa.
+    unsigned step = 3;
+    const obd_transport_t simulated = {.request = obd_simulated_request, .context = &step};
+    assert(telemetry_collect(&simulated, NULL, 8, &sample) && !sample.partial);
 }
 
 static void check_rejected_initialization(void)
@@ -164,20 +193,21 @@ int main(void)
     check_v2_format();
     check_simulated_v2();
     unsigned step = 3;
-    const obd_transport_t simulated = {obd_simulated_request, &step};
+    const obd_transport_t simulated = {.request = obd_simulated_request, .context = &step};
     telemetry_sample_t sample;
-    assert(telemetry_collect(&simulated, step, &sample));
+    assert(telemetry_collect(&simulated, NULL, step, &sample));
     assert(sample.sequence == 3 && sample.rpm == 1400.0);
     assert(sample.speed_kmh == 18.0 && sample.coolant_c == 73.0);
 
     check_elm327();
+    check_unsupported_pid();
     check_rejected_initialization();
     check_failed_sample(NULL);
     check_failed_sample("NO DATA\r>");
-    check_failed_sample("410D34\r");
-    check_failed_sample("41057E\r>");
-    check_failed_sample("410D\r>");
-    check_failed_sample("410D34\r410D38\r>");
-    check_failed_sample("7F0112\r>");
+    check_failed_sample("83F111410D3407\r");
+    check_failed_sample("83F11141057E49\r>");
+    check_failed_sample("82F111410DD2\r>");
+    check_failed_sample("83F111410D3407\r83F111410D380B\r>");
+    check_failed_sample("83F1117F011217\r>");
     return 0;
 }

@@ -2,7 +2,7 @@
 #define DRIVECORE_TESTS_ELM327_FAKE_H
 
 // ELM327 simulado para las pruebas: responde como el V-LINK con el Aveo (KWP rápido, sin
-// espacios ni cabeceras). Cuenta las solicitudes que llegarían al bus del vehículo.
+// espacios y con cabeceras). Cuenta las solicitudes que llegarían al bus del vehículo.
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -19,7 +19,9 @@ typedef struct {
     double voltage_v;
     bool has_voltage; // false: ATRV responde "?"
     bool bus_error;   // true: las solicitudes OBD responden "BUS ERROR" (ATRV sigue)
+    const char *masks[2];  // respuesta a 01 00 y 01 20 (NULL = NO DATA)
     unsigned bus_requests; // solicitudes OBD (las que ve el vehículo)
+    unsigned pid_requests[256]; // de ellas, las del servicio 01, por PID
     unsigned resets;       // ATZ recibidos
     unsigned voltage_reads;
     bool bare_cr_seen;     // se envió un comando vacío o un CR suelto

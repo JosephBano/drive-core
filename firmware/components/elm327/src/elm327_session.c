@@ -56,6 +56,13 @@ bool elm327_session_ensure(elm327_session_t *session, uint32_t now_ms)
     return false;
 }
 
+bool elm327_session_lost(const elm327_session_t *session)
+{
+    elm327_status_t status = session->link->last_status;
+    return session->link->link_failed || status == ELM327_ERR_LINK ||
+           status == ELM327_ERR_UNABLE_TO_CONNECT || status == ELM327_ERR_BUS_ERROR;
+}
+
 void elm327_session_report(elm327_session_t *session, bool sample_ok, uint32_t now_ms)
 {
     if (!session || !session->link || !session->connected) {
@@ -65,9 +72,7 @@ void elm327_session_report(elm327_session_t *session, bool sample_ok, uint32_t n
         session->failures = 0;
         return;
     }
-    elm327_status_t status = session->link->last_status;
-    if (session->link->link_failed || status == ELM327_ERR_LINK ||
-        status == ELM327_ERR_UNABLE_TO_CONNECT || status == ELM327_ERR_BUS_ERROR) {
+    if (elm327_session_lost(session)) {
         fail(session, now_ms);
     }
 }

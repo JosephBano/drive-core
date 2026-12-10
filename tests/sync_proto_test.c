@@ -52,6 +52,23 @@ int main(void)
     assert(sync_format_status_json(&status, buf, sizeof buf) == -1);
     status.protocol = NULL;
 
+    // 1c. PIDs soportados: en hex y en orden, sin los que solo anuncian otro bloque (20, 40...).
+    obd_pid_set_t pids = {{0}};
+    const uint8_t supported[] = {0x01, 0x0C, 0x20, 0x21, 0xA6};
+    for (size_t i = 0; i < sizeof supported; ++i) {
+        obd_pid_set_add(&pids, supported[i]);
+    }
+    status.supported_pids = &pids;
+    assert(sync_format_status_json(&status, buf, sizeof buf) > 0);
+    assert(strstr(buf, "],\"supported_pids\":[\"01\",\"0C\",\"21\",\"A6\"]}") != NULL);
+    // Con todos caben en 2 KB; si no caben, error.
+    static char large[2048];
+    memset(&pids, 0xFF, sizeof pids);
+    assert(sync_format_status_json(&status, large, sizeof large) > 0);
+    assert(strstr(large, "\"00\"") == NULL && strstr(large, "\"FF\"]}") != NULL);
+    assert(sync_format_status_json(&status, buf, sizeof buf) == -1);
+    status.supported_pids = NULL;
+
     // Buffer corto: error, sin JSON a medias.
     char tiny[80];
     status.vin = "1D4GP00R55B123456";

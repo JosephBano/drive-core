@@ -287,6 +287,10 @@ static void check_client(void)
     assert(logged(&cap, "Protocolo: iso14230-4-kwp-fast (KWPF)"));
     assert(logged(&cap, "VIN:       " ELM327_FAKE_VIN));
     assert(logged(&cap, "DTC almacenados (03)  ninguno"));
+    // Descubre los PIDs al conectar, antes de la primera muestra.
+    assert(logged(&cap, "PID soportados (ECU 11): 01 03 04 05 06 07 0B 0C 0D 0E 0F 11 13 14 15 1C"));
+    assert(logged(&cap, "PID soportados (ECU 11): 21 22"));
+    assert(client.pids.known && client.pids.complete);
     assert(cap.saves == 1);
     assert(strcmp(cap.saved, ELM327_FAKE_VIN " iso14230-4-kwp-fast\n") == 0);
     assert(strstr(cap.last_json, "\"source\":\"obd2\""));
@@ -298,6 +302,7 @@ static void check_client(void)
     run_for(&client, &clock, 10000);
     assert(cap.emitted >= 9 && cap.emitted <= 11);
     assert(cap.saves == 1); // el protocolo no cambió
+    assert(fake.pid_requests[0x00] == 1 && fake.pid_requests[0x20] == 1); // una vez por conexión
     assert(client.power.state == POWER_ACTIVE);
 
     // Llave quitada: el bus calla y la batería queda en reposo. Duerme en ~30 s.
@@ -329,6 +334,7 @@ static void check_client(void)
     assert(logged(&cap, "Estado: reposo -> activo"));
     assert(fake.resets == resets + 1);
     assert(cap.emitted > before);
+    assert(fake.pid_requests[0x00] == 2); // al despertar podría ser otro vehículo
 
     // Adaptador apagado: reintentos con espera creciente, sin emitir.
     fake.adapter_on = false;
@@ -536,6 +542,118 @@ static void check_cancelled_sample(void)
     assert(client.session.connected);
 }
 
+// Preparación común: cliente recién iniciado contra un ELM327 simulado.
+typedef struct {
+    vclock_t clock;
+    elm327_fake_t fake;
+    fake_stream_t stream;
+    elm327_stream_t io;
+    capture_t cap;
+    obd_client_t client;
+} bench_t;
+
+static void bench_start(bench_t *b)
+{
+    memset(b, 0, sizeof *b);
+    b->clock.now = 5000;
+    elm327_fake_init(&b->fake);
+    stream_setup(&b->stream, &b->io, &b->clock, &b->fake);
+    const obd_client_config_t config = {1000, 60000, false};
+    const obd_clock_t clock = {vclock_now, stoppable_sleep, &b->clock};
+    const obd_client_io_t io = {cap_log, cap_emit, NULL, &b->cap};
+    assert(obd_client_init(&b->client, &config, elm327_stream_exchange, &b->io, clock, io, NULL));
+}
+
+static bench_t bench;
+
+// El vehículo no informa la temperatura: no se le pide. telemetry-v2 la exige, así que no se
+// emite nada, pero el vehículo se identifica y no se toma por apagado.
+static void check_unsupported_pid(void)
+{
+    bench_start(&bench);
+    bench.fake.masks[0] = "410000180000"; // 0C y 0D
+    run_for(&bench.client, &bench.clock, 40000);
+    assert(bench.client.pids.known && bench.client.pids.complete);
+    assert(bench.fake.pid_requests[0x05] == 0);
+    assert(bench.fake.pid_requests[0x0C] >= 35 && bench.fake.pid_requests[0x0D] >= 35);
+    assert(bench.cap.emitted == 0);
+    assert(bench.client.power.state == POWER_ACTIVE);
+    assert(logged(&bench.cap, "VIN:       " ELM327_FAKE_VIN));
+    assert(logged(&bench.cap, "no informa velocidad o temperatura"));
+    unsigned logs = bench.cap.log_count;
+    run_for(&bench.client, &bench.clock, 5000);
+    assert(bench.cap.log_count == logs); // el aviso sale una vez
+}
+
+// El vehículo no contesta las máscaras: se pide todo, como antes, sin insistir.
+static void check_unknown_pids(void)
+{
+    bench_start(&bench);
+    bench.fake.masks[0] = NULL;
+    run_for(&bench.client, &bench.clock, 10000);
+    assert(!bench.client.pids.known);
+    assert(bench.cap.emitted >= 9);
+    assert(bench.fake.pid_requests[0x00] == 1);
+    assert(logged(&bench.cap, "PID soportados: desconocidos"));
+}
+
+// Conecta con la llave quitada (NO DATA) y enseguida la ponen: los descubre entonces.
+static void check_discover_after_silence(void)
+{
+    bench_start(&bench);
+    bench.fake.ecu_on = false;
+    bench.fake.voltage_v = 12.2;
+    run_for(&bench.client, &bench.clock, 3000);
+    assert(!bench.client.pids.known && bench.cap.emitted == 0);
+    bench.fake.ecu_on = true;
+    run_for(&bench.client, &bench.clock, 3000);
+    assert(bench.client.pids.known && bench.cap.emitted > 0);
+}
+
+// Si el bus no responde al descubrir, no se insiste con la muestra: cada intento puede
+// tardar 7 s en el Aveo.
+static void check_bus_error_on_discovery(void)
+{
+    bench_start(&bench);
+    bench.fake.bus_error = true;
+    obd_client_step(&bench.client, NULL);
+    assert(bench.fake.bus_requests == 1);
+    assert(!bench.client.session.connected && bench.client.session.failures == 1);
+    assert(bench.client.power.silent_count == 1);
+    bench.fake.bus_error = false;
+    run_for(&bench.client, &bench.clock, 5000);
+    assert(bench.client.pids.known && bench.cap.emitted > 0);
+}
+
+// Otro vehículo al reconectar: la lista anterior no vale.
+static void check_rediscover_on_reconnect(void)
+{
+    bench_start(&bench);
+    run_for(&bench.client, &bench.clock, 3000);
+    assert(obd_pid_supported(&bench.client.pids, 0x1C));
+    bench.fake.bus_error = true;
+    while (bench.client.session.connected) {
+        bench.clock.now += obd_client_step(&bench.client, NULL);
+    }
+    bench.fake.bus_error = false;
+    bench.fake.masks[0] = "410008180000"; // 05, 0C y 0D
+    run_for(&bench.client, &bench.clock, 5000);
+    assert(bench.client.pids.known && !obd_pid_supported(&bench.client.pids, 0x1C));
+}
+
+// Ctrl+C a mitad del descubrimiento: no es un fallo del vehículo.
+static void check_cancelled_discovery(void)
+{
+    bench_start(&bench);
+    stop_requested = true; // corta la espera entre 01 00 y 01 20
+    obd_client_step(&bench.client, NULL);
+    stop_requested = false;
+    assert(bench.fake.bus_requests == 1);
+    assert(bench.client.session.connected);
+    assert(bench.client.power.silent_count == 0);
+    assert(bench.cap.emitted == 0);
+}
+
 // Un adaptador con un nombre que trae control o saltos de línea no parte el registro.
 static void check_hostile_adapter_name(void)
 {
@@ -572,6 +690,12 @@ int main(void)
     check_probe_keeps_suspended();
     check_cancelled_sample();
     check_hostile_adapter_name();
+    check_unsupported_pid();
+    check_unknown_pids();
+    check_discover_after_silence();
+    check_bus_error_on_discovery();
+    check_rediscover_on_reconnect();
+    check_cancelled_discovery();
     puts("obd_client_test: OK");
     return 0;
 }
