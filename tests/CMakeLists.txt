@@ -1,6 +1,6 @@
 # Pruebas en la PC: compila los componentes de firmware/components con sus mismos
 # CMakeLists.txt, sin ESP-IDF. Se usa con `make test`.
-cmake_minimum_required(VERSION 3.16)
+cmake_minimum_required(VERSION 3.20) # ctest --test-dir
 project(drivecore_host C)
 enable_testing()
 

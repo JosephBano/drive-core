@@ -48,13 +48,19 @@ live-rfcomm:
 # nombres de archivo no se repiten entre componentes. La tabla de vehicle-db/ se genera ahí.
 TARGETS := firmware/targets
 CORE := $(wildcard firmware/components/*/include/*.h firmware/components/*/src/*.c)
+WOKWI_FILES := $(CORE) $(wildcard $(TARGETS)/arduino/*)
+BRIDGE_FILES := $(CORE) $(wildcard $(TARGETS)/arduino/hal_oled.* $(TARGETS)/arduino/hal_audio.*)
+# $(call remove_stale,carpeta,archivos): quita del sketch el código que ya no está en el repo;
+# arduino-cli compila todo lo que encuentra.
+remove_stale = rm -f $(filter-out $(addprefix $(1)/,$(notdir $(2)) obd_params.h obd_params.c),$(wildcard $(1)/*.c $(1)/*.h $(1)/*.cpp))
 
 .PHONY: wokwi-sketch bridge-sketch bridge-build bridge-upload
 
 WOKWI := $(BIN)/drivecore
 wokwi-sketch:
 	@mkdir -p $(WOKWI)
-	cp -u $(CORE) $(wildcard $(TARGETS)/arduino/*) firmware/diagram.json $(TARGETS)/wokwi/libraries.txt $(WOKWI)
+	$(call remove_stale,$(WOKWI),$(WOKWI_FILES))
+	cp -u $(WOKWI_FILES) firmware/diagram.json $(TARGETS)/wokwi/libraries.txt $(WOKWI)
 	cp -u $(TARGETS)/wokwi/wokwi-sketch.ino.inc $(WOKWI)/drivecore.ino
 	$(PYTHON) tools/gen_params.py $(WOKWI)
 
@@ -65,7 +71,8 @@ BRIDGE_FQBN ?= esp8266:esp8266:nodemcuv2
 PORT ?= /dev/ttyUSB0
 bridge-sketch:
 	@mkdir -p $(BRIDGE)
-	cp -u $(CORE) $(wildcard $(TARGETS)/arduino/hal_oled.* $(TARGETS)/arduino/hal_audio.*) $(BRIDGE)
+	$(call remove_stale,$(BRIDGE),$(BRIDGE_FILES))
+	cp -u $(BRIDGE_FILES) $(BRIDGE)
 	cp -u $(TARGETS)/bench/bench-bridge.ino.inc $(BRIDGE)/bridge.ino
 	$(PYTHON) tools/gen_params.py $(BRIDGE)
 

@@ -10,6 +10,8 @@ se sepa convertir a C es un error, para que ningún parámetro falte sin aviso.
 """
 
 import json
+import math
+import re
 import sys
 from pathlib import Path
 
@@ -17,6 +19,10 @@ ROOT = Path(__file__).resolve().parents[1]
 COMMON_KEYS = {"id", "name", "source", "address", "service", "pid", "decode", "start", "bytes", "examples", "notes"}
 DECODE_KEYS = {"linear": COMMON_KEYS | {"unit", "signed", "scale", "offset", "min", "max"},
                "bitfield": COMMON_KEYS | {"fields"}}
+FIELD_KEYS = {"key", "name", "byte", "bit", "width"}
+# Los que responden con el eco del servicio y del PID, como espera obd_decode_param(). Qué se
+# puede enviar al vehículo lo decide docs/seguridad.md, no esta lista.
+SERVICES = ("01", "02")
 
 HEADER = """\
 // Generado por tools/gen_params.py desde vehicle-db/. No editar.
@@ -67,6 +73,18 @@ def integer(value, low, high, what):
     return value
 
 
+def number(value, what):
+    if not isinstance(value, (int, float)) or isinstance(value, bool) or not math.isfinite(value):
+        raise ValueError(f"{what} debe ser un número finito, es {value!r}")
+    return float(value)
+
+
+def check_keys(item, known):
+    unknown = item.keys() - known
+    if unknown:
+        raise ValueError(f"campos que no se saben generar: {', '.join(sorted(unknown))}")
+
+
 def rows(definition):
     """Filas (nombre, valores) de la tabla para una definición de consulta."""
     if definition["source"] != "j1979":
@@ -74,21 +92,29 @@ def rows(definition):
     decode = definition["decode"]
     if decode not in DECODE_KEYS:
         raise ValueError(f"decode '{decode}' todavía no se genera")
-    unknown = definition.keys() - DECODE_KEYS[decode]
-    if unknown:
-        raise ValueError(f"campos que no se saben generar: {', '.join(sorted(unknown))}")
+    check_keys(definition, DECODE_KEYS[decode])
+    if definition["address"] != "functional":
+        raise ValueError(f"address '{definition['address']}' todavía no se genera")
+    if definition["service"] not in SERVICES:
+        raise ValueError(f"service '{definition['service']}' no se genera")
+    if not re.fullmatch(r"[0-9A-F]{2}", definition["pid"]):
+        raise ValueError(f"pid '{definition['pid']}' debe tener dos dígitos hexadecimales")
 
     size = integer(definition["bytes"], 1, 4, "bytes")
-    service, pid = (integer(int(definition[key], 16), 0, 0xFF, key) for key in ("service", "pid"))
     start = integer(definition.get("start", 0), 0, 0xFF, "start")
-    request = f"0x{service:02X}, 0x{pid:02X}, {start}, {size}"
+    request = f"0x{definition['service']}, 0x{definition['pid']}, {start}, {size}"
 
     if decode == "linear":
-        signed = "true" if definition.get("signed", False) else "false"
-        yield definition["id"], (f"{request}, 0, {8 * size}, {signed}, "
-                                 f"{float(definition['scale'])!r}, {float(definition['offset'])!r}")
+        signed = definition.get("signed", False)
+        if not isinstance(signed, bool):
+            raise ValueError(f"signed debe ser true o false, es {signed!r}")
+        scale, offset = (number(definition[key], key) for key in ("scale", "offset"))
+        yield definition["id"], f"{request}, 0, {8 * size}, {str(signed).lower()}, {scale!r}, {offset!r}"
         return
+    if not definition["fields"]:
+        raise ValueError("fields está vacío")
     for field in definition["fields"]:
+        check_keys(field, FIELD_KEYS)
         width = field.get("width", 1)
         byte = integer(field["byte"], 0, size - 1, f"byte de {field['key']}")
         bit = integer(field["bit"], 0, 8 - integer(width, 1, 8, "width"), f"bit de {field['key']}")
@@ -110,6 +136,8 @@ def generate(paths):
             for definition in document["query"]:
                 try:
                     for ident, values in rows(definition):
+                        if not re.fullmatch(r"[a-z]+(\.[a-z0-9_]+)+", ident):
+                            raise ValueError(f"'{ident}' no es un ID válido")
                         name = "OBD_PARAM_" + ident.upper().replace(".", "_")
                         if name in table:
                             raise ValueError(f"{name} repetido")
