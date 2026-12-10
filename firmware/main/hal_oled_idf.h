@@ -12,6 +12,7 @@ typedef struct {
     bool sleeping;
     bool audio_muted;
     bool bt_connected;
+    bool sd_ready;
     bool simulated;
     const char *protocol_label;
     alert_t alert;

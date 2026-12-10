@@ -64,8 +64,12 @@ La selección de componentes y protocolos es provisional. Antes de comprar el ad
 | 4. Ecosistema conectado | Incorporar conectividad 4G, rastreo remoto, infraestructura opcional en la nube, gestión de múltiples vehículos y análisis avanzado. |
 | 5. Producto comercial | Industrializar el dispositivo, completar las certificaciones aplicables e incorporar actualizaciones OTA seguras y fabricación en serie. |
 
+## Decisión de firmware único
+
+**`firmware/main/` (ESP-IDF + FreeRTOS) es el único firmware de producto de DriveCore.** Ejecuta el ciclo real (`obd_client` sobre Bluetooth Clásico SPP con `elm327_stream`), gestión de energía en reposo (`power_ctrl`) y HAL nativos en C para pantalla OLED I²C (`hal_oled_idf`), almacenamiento microSD FATFS (`hal_storage_idf`) y buzzer/silencio (`hal_buzzer_idf`).
+
+Los sketches Arduino de `firmware/targets/` (`wokwi` y `bench`) quedan únicamente como **arneses de demostración y de banco** que reutilizan el mismo `obd_client` sin recibir lógica de aplicación nueva.
+
 ## Estado actual
 
-El diseño está en fase de prueba de concepto. El repositorio contiene una demo que simula respuestas del servicio OBD-II `01` para RPM, velocidad y temperatura del refrigerante, y emite muestras JSONL mediante el decodificador del firmware. Las pruebas locales validan esas muestras, el sketch Arduino compila para ESP32 y la simulación en Wokwi quedó validada emitiendo telemetría continua por el monitor serie.
-
-El prototipo en Wokwi incorpora además la primera integración de periféricos de Fase 1: pantalla OLED I²C de 128 × 64, registro JSONL en microSD y alertas sonoras por buzzer. Están pendientes la compilación de la variante ESP-IDF, la integración del módulo GNSS y las pruebas físicas de comunicación, parámetros disponibles, estabilidad eléctrica y persistencia ante cortes de energía. La [guía de validación](validacion.md) describe el paso de la simulación al banco y al Aveo.
+El proyecto cuenta con el firmware nativo en ESP-IDF v5.5.4 compilando para ESP32 con cliente Bluetooth Clásico SPP, gestión de energía (DFS y *light sleep*), OLED SSD1306, microSD FATFS y buzzer LEDC; el catálogo de parámetros en `vehicle-db/` con generación de tabla C y descubrimiento de PIDs; los esquemas de contrato v1, v2 y v3 validados automáticamente; y la base offline-first de `mobile/`. La [guía de validación](validacion.md) y la [bitácora](bitacora/README.md) documentan las pruebas en banco y en el Aveo 2014.
