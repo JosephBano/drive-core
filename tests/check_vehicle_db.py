@@ -39,6 +39,11 @@ def check_catalog():
     ids = {d["id"] for p in results for d in json.loads(Path(p).read_text())["query"]}
     # Lo que emite hoy telemetry-v2 (rpm, speed_kmh, coolant_c, battery_v).
     expected = {"engine.rpm", "vehicle.speed", "engine.coolant_temp", "vehicle.battery_voltage"}
+    # M1.4 (#14): PID de motor y entorno de SAE J1979.
+    expected |= {"engine.load", "engine.intake_pressure", "engine.timing_advance", "engine.intake_temp",
+                 "engine.maf", "engine.throttle", "engine.run_time", "fuel.trim_short_bank1",
+                 "fuel.trim_long_bank1", "fuel.level", "ambient.pressure", "ambient.temp",
+                 "module.voltage", "obd.monitor_status"}
     if not expected <= ids:
         fail(f"al catálogo le falta {sorted(expected - ids)}")
 
@@ -379,16 +384,16 @@ def check_firmware_decoder():
     # Un parámetro nuevo solo necesita el JSON: con y sin signo, al final de la respuesta, de
     # 4 bytes, dos en el mismo PID y de bits.
     new = [
-        edit(RPM, id="engine.intake_temp", unit="°C", pid="EF", bytes=1, scale=1, offset=-40, min=-40, max=215,
+        edit(RPM, id="test.linear", unit="°C", pid="EF", bytes=1, scale=1, offset=-40, min=-40, max=215,
              examples=[{"data": "28", "value": 0}, {"data": "00", "value": -40}]),
-        edit(RPM, id="engine.fuel_trim", unit="%", pid="F0", signed=True, start=1, bytes=1, scale=0.5, min=-64, max=63.5,
+        edit(RPM, id="test.signed", unit="%", pid="F0", signed=True, start=1, bytes=1, scale=0.5, min=-64, max=63.5,
              examples=[{"data": "0080", "value": -64}, {"data": "FF7F", "value": 63.5}, {"data": "00FF", "value": -0.5}]),
         edit(RPM, id="engine.fuel_rate", unit="g/s", pid="F0", start=2, bytes=4, scale=1, max=4294967295,
              examples=[{"data": "0000FFFFFFFF", "value": 4294967295}, {"data": "FFFF00000001", "value": 1}]),
         edit(RPM, id="engine.torque", unit="%", pid="F1", signed=True, bytes=4, scale=1, offset=-1, min=-2147483649,
              max=2147483646, examples=[{"data": "80000000", "value": -2147483649}, {"data": "7FFFFFFF", "value": 2147483646},
                                        {"data": "FFFFFFFF", "value": -2}]),
-        edit(load_valid("bitfield")["query"][0], pid="F2", start=1, fields=[
+        edit(load_valid("bitfield")["query"][0], id="test.bits", pid="F2", start=1, fields=[
             {"key": "mil", "name": "MIL", "byte": 0, "bit": 7},
             {"key": "dtc_count", "name": "DTC", "byte": 0, "bit": 0, "width": 7},
             {"key": "last", "name": "Último byte", "byte": 3, "bit": 1, "width": 3}],
@@ -424,6 +429,8 @@ def check_generator(tmp, path):
     generate(out)
     if any(file.stat().st_mtime == 1 for file in files):
         fail("gen_params no actualizó los archivos")
+    if '"engine.rpm"' not in files[1].read_text(encoding="utf-8"):
+        fail("la tabla debe llevar el ID de cada parámetro")
     if "OBD_PARAM_ENGINE_RPM" not in files[0].read_text(encoding="utf-8"):
         fail("sin argumentos, gen_params debe leer vehicle-db/standards")
 

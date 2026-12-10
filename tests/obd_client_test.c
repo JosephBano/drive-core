@@ -305,6 +305,18 @@ static void check_client(void)
     assert(fake.pid_requests[0x00] == 1 && fake.pid_requests[0x20] == 1); // una vez por conexión
     assert(client.power.state == POWER_ACTIVE);
 
+    // Los demás PID del catálogo se turnan y se registran al completar la primera vuelta.
+    run_for(&client, &clock, 10000);
+    const uint8_t slow[] = {0x01, 0x04, 0x06, 0x07, 0x0B, 0x0E, 0x0F, 0x11};
+    for (size_t i = 0; i < sizeof slow; ++i) {
+        assert(fake.pid_requests[slow[i]] >= 1 && fake.pid_requests[slow[i]] <= 3);
+    }
+    assert(fake.pid_requests[0x05] >= 3 && fake.pid_requests[0x05] <= 6);
+    assert(fake.pid_requests[0x13] == 0); // no está en el catálogo
+    assert(logged(&cap, "engine.intake_temp=55"));
+    assert(logged(&cap, "fuel.trim_long_bank1=-7.03"));
+    assert(logged(&cap, "obd.monitor_status.mil=0"));
+
     // Llave quitada: el bus calla y la batería queda en reposo. Duerme en ~30 s.
     fake.ecu_on = false;
     fake.voltage_v = 12.2;

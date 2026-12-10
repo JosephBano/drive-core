@@ -158,6 +158,37 @@ static void log_pids(const obd_client_t *client)
     }
 }
 
+// Los PID que se turnan, una vez por conexión: todavía no salen en la telemetría (v3).
+static void log_rotation(obd_client_t *client)
+{
+    if (client->logged_rotation || client->rotation.cycles == 0) {
+        return;
+    }
+    client->logged_rotation = true;
+    char list[120] = "";
+    size_t pos = 0;
+    for (unsigned i = 0; i < OBD_PARAM_COUNT; ++i) {
+        if (!client->rotation.valid[i]) {
+            continue;
+        }
+        char item[64];
+        size_t length = (size_t)snprintf(item, sizeof item, " %s=%.5g", OBD_PARAMS[i].id,
+                                         client->rotation.values[i]);
+        if (length >= sizeof item) {
+            length = sizeof item - 1;
+        }
+        if (pos + length >= sizeof list) {
+            logf_line(client, "Parámetros:%s", list);
+            pos = 0;
+        }
+        memcpy(list + pos, item, length + 1);
+        pos += length;
+    }
+    if (pos > 0) {
+        logf_line(client, "Parámetros:%s", list);
+    }
+}
+
 // Al conectar, antes de la primera muestra. Devuelve false si el bus no responde: pedir la
 // muestra sería otro intento igual de lento.
 static bool discover_pids(obd_client_t *client)
@@ -208,6 +239,8 @@ static bool publish_sample(obd_client_t *client, telemetry_sample_t *sample,
         log_dtc_list(client, "permanentes (0A)", &client->dtc.permanent);
     }
 
+    log_rotation(client);
+
     // contracts/telemetry-v2.schema.json con el serializador del firmware.
     if (sample->partial) {
         if (!client->warned_partial) {
@@ -254,6 +287,8 @@ static bool sample_vehicle(obd_client_t *client, power_action_t action, uint32_t
         client->connected_at_ms = now_ms(client);
         memset(&client->pids, 0, sizeof client->pids); // podría ser otro vehículo
         client->pids_settled = false;
+        memset(&client->rotation, 0, sizeof client->rotation);
+        client->logged_rotation = false;
         client->warned_partial = false;
         log_adapter_name(client);
     }
@@ -269,7 +304,8 @@ static bool sample_vehicle(obd_client_t *client, power_action_t action, uint32_t
              obd_decode(0x0C, response, length, &sample.rpm);
     } else {
         ok = discover_pids(client) &&
-             telemetry_collect(&client->transport, &client->pids, client->sequence, &sample);
+             telemetry_collect_rotating(&client->transport, &client->pids, &client->rotation,
+                                        client->sequence, &sample);
         if (ok && !client->pids_settled) {
             // Responde, pero no a las máscaras: se pide todo.
             client->pids_settled = true;

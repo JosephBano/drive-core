@@ -51,6 +51,8 @@ typedef struct {
     obd_transport_t transport; // limitado: todo lo que va al vehículo pasa por aquí
     obd_pids_t pids;           // soportados; se descubren al conectar
     bool pids_settled;         // ya no hace falta preguntar por ellos en esta conexión
+    telemetry_rotation_t rotation; // los PID que no van en todas las muestras
+    bool logged_rotation;      // ya se registró su primera vuelta
     bool warned_partial;       // ya se avisó que faltan datos para telemetry-v2
     dtc_monitor_t dtc;
     power_monitor_t power;

@@ -26,6 +26,27 @@ typedef struct {
 bool telemetry_collect(const obd_transport_t *transport, const obd_pids_t *pids,
                        unsigned sequence, telemetry_sample_t *sample);
 
+// Cada cuántas muestras se relee el refrigerante, que cambia despacio.
+#define TELEMETRY_COOLANT_EVERY 5
+
+// Turno de los PID del catálogo que no van en todas las muestras. Se inicia en cero, y de
+// nuevo en cada conexión: los valores son de un vehículo.
+typedef struct {
+    unsigned turn;   // muestras leídas
+    uint8_t next;    // desde qué PID buscar el siguiente
+    unsigned cycles; // vueltas completas
+    bool valid[OBD_PARAM_COUNT]; // falso si nunca se leyó o falló la última vez
+    double values[OBD_PARAM_COUNT];
+} telemetry_rotation_t;
+
+// Como telemetry_collect y con las mismas solicitudes por muestra (en KWP2000 cada una tarda
+// ~0,33 s): RPM, velocidad y una tercera, que es el refrigerante cada TELEMETRY_COOLANT_EVERY
+// muestras y, si no, el siguiente PID soportado del catálogo. Si ese calla, la muestra sale
+// igual. Sin lista de PIDs o sin rotation, la tercera es siempre el refrigerante.
+bool telemetry_collect_rotating(const obd_transport_t *transport, const obd_pids_t *pids,
+                                telemetry_rotation_t *rotation, unsigned sequence,
+                                telemetry_sample_t *sample);
+
 // Obtiene una muestra simulada decodificada a partir del paso indicado.
 bool telemetry_collect_simulated(unsigned step, telemetry_sample_t *sample);
 

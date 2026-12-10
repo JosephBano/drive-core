@@ -22,7 +22,7 @@
     },
     "unit": {
       "description": "Unidades canónicas de docs/contrato-v3.md.",
-      "enum": ["rpm", "km/h", "°C", "kPa", "V", "%", "g/s", "grados"]
+      "enum": ["rpm", "km/h", "°C", "kPa", "V", "%", "g/s", "grados", "s"]
     },
     "hex": { "type": "string", "pattern": "^([0-9A-F]{2})+$", "maxLength": 128 },
     "services_j1979": {

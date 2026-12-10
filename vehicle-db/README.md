@@ -29,7 +29,7 @@ Son dos tipos de definición distintos y van en listas separadas del mismo archi
 |---|---|---|
 | `id` | sí | ID estable (`^[a-z]+(\.[a-z0-9_]+)+$`). Nunca cambia de significado ni de unidad. Una vez por archivo; entre archivos puede repetirse con la misma unidad (dos modelos con `transmission.temp`), salvo entre `standards/` y `adapters/` |
 | `name` | sí | Nombre legible |
-| `unit` | `linear`, `ascii_number` | Unidad canónica: rpm, km/h, °C, kPa, V, %, g/s, grados |
+| `unit` | `linear`, `ascii_number` | Unidad canónica: rpm, km/h, °C, kPa, V, %, g/s, grados, s |
 | `source` | sí | `j1979`, `j1979-2`, `enhanced`, `adapter` |
 | `address` | consultas al vehículo | `functional` (legislado) o la dirección física del módulo en hex. `enhanced` exige dirección física |
 | `service` | consultas al vehículo | Servicio en hex. Solo los permitidos para esa fuente en `docs/seguridad.md`; los de DTC (03, 07, 0A, 19) no definen parámetros |

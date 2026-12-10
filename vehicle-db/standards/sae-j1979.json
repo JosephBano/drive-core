@@ -67,6 +67,321 @@
         { "data": "00", "value": -40 },
         { "data": "FF", "value": 215 }
       ]
+    },
+    {
+      "id": "engine.load",
+      "name": "Carga calculada del motor",
+      "unit": "%",
+      "source": "j1979",
+      "address": "functional",
+      "service": "01",
+      "pid": "04",
+      "decode": "linear",
+      "bytes": 1,
+      "signed": false,
+      "scale": 0.39215686274509803,
+      "offset": 0,
+      "min": 0,
+      "max": 100,
+      "notes": "A·100/255. Ejemplo 0B capturado en el Aveo 2014 el 2026-12-10.",
+      "examples": [
+        { "data": "0B", "value": 4.313725490196078 },
+        { "data": "00", "value": 0 },
+        { "data": "FF", "value": 100 }
+      ]
+    },
+    {
+      "id": "fuel.trim_short_bank1",
+      "name": "Ajuste de combustible a corto plazo, banco 1",
+      "unit": "%",
+      "source": "j1979",
+      "address": "functional",
+      "service": "01",
+      "pid": "06",
+      "decode": "linear",
+      "bytes": 1,
+      "signed": false,
+      "scale": 0.78125,
+      "offset": -100,
+      "min": -100,
+      "max": 99.21875,
+      "notes": "A·100/128 − 100. Negativo: la ECU quita combustible (mezcla rica). Ejemplo 7F capturado en el Aveo 2014 el 2026-12-10.",
+      "examples": [
+        { "data": "80", "value": 0 },
+        { "data": "7F", "value": -0.78125 },
+        { "data": "00", "value": -100 },
+        { "data": "FF", "value": 99.21875 }
+      ]
+    },
+    {
+      "id": "fuel.trim_long_bank1",
+      "name": "Ajuste de combustible a largo plazo, banco 1",
+      "unit": "%",
+      "source": "j1979",
+      "address": "functional",
+      "service": "01",
+      "pid": "07",
+      "decode": "linear",
+      "bytes": 1,
+      "signed": false,
+      "scale": 0.78125,
+      "offset": -100,
+      "min": -100,
+      "max": 99.21875,
+      "notes": "A·100/128 − 100. Negativo: la ECU quita combustible (mezcla rica). Ejemplo 77 capturado en el Aveo 2014 el 2026-12-10.",
+      "examples": [
+        { "data": "77", "value": -7.03125 },
+        { "data": "80", "value": 0 },
+        { "data": "00", "value": -100 },
+        { "data": "FF", "value": 99.21875 }
+      ]
+    },
+    {
+      "id": "engine.intake_pressure",
+      "name": "Presión absoluta del colector de admisión",
+      "unit": "kPa",
+      "source": "j1979",
+      "address": "functional",
+      "service": "01",
+      "pid": "0B",
+      "decode": "linear",
+      "bytes": 1,
+      "signed": false,
+      "scale": 1,
+      "offset": 0,
+      "min": 0,
+      "max": 255,
+      "notes": "Absoluta: con el motor parado marca la atmosférica. Ejemplo 1C capturado en el Aveo 2014 el 2026-12-10.",
+      "examples": [
+        { "data": "1C", "value": 28 },
+        { "data": "00", "value": 0 },
+        { "data": "FF", "value": 255 }
+      ]
+    },
+    {
+      "id": "engine.timing_advance",
+      "name": "Avance de encendido, cilindro 1",
+      "unit": "grados",
+      "source": "j1979",
+      "address": "functional",
+      "service": "01",
+      "pid": "0E",
+      "decode": "linear",
+      "bytes": 1,
+      "signed": false,
+      "scale": 0.5,
+      "offset": -64,
+      "min": -64,
+      "max": 63.5,
+      "notes": "A/2 − 64, antes del punto muerto superior. Ejemplo 85 capturado en el Aveo 2014 el 2026-12-10.",
+      "examples": [
+        { "data": "85", "value": 2.5 },
+        { "data": "80", "value": 0 },
+        { "data": "00", "value": -64 },
+        { "data": "FF", "value": 63.5 }
+      ]
+    },
+    {
+      "id": "engine.intake_temp",
+      "name": "Temperatura del aire de admisión",
+      "unit": "°C",
+      "source": "j1979",
+      "address": "functional",
+      "service": "01",
+      "pid": "0F",
+      "decode": "linear",
+      "bytes": 1,
+      "signed": false,
+      "scale": 1,
+      "offset": -40,
+      "min": -40,
+      "max": 215,
+      "notes": "A − 40. Ejemplo 5F capturado en el Aveo 2014 el 2026-12-10.",
+      "examples": [
+        { "data": "5F", "value": 55 },
+        { "data": "00", "value": -40 },
+        { "data": "FF", "value": 215 }
+      ]
+    },
+    {
+      "id": "engine.maf",
+      "name": "Flujo de aire de admisión (MAF)",
+      "unit": "g/s",
+      "source": "j1979",
+      "address": "functional",
+      "service": "01",
+      "pid": "10",
+      "decode": "linear",
+      "bytes": 2,
+      "signed": false,
+      "scale": 0.01,
+      "offset": 0,
+      "min": 0,
+      "max": 655.35,
+      "notes": "(256·A + B) / 100.",
+      "examples": [
+        { "data": "01F4", "value": 5 },
+        { "data": "0000", "value": 0 },
+        { "data": "FFFF", "value": 655.35 }
+      ]
+    },
+    {
+      "id": "engine.throttle",
+      "name": "Posición absoluta del acelerador",
+      "unit": "%",
+      "source": "j1979",
+      "address": "functional",
+      "service": "01",
+      "pid": "11",
+      "decode": "linear",
+      "bytes": 1,
+      "signed": false,
+      "scale": 0.39215686274509803,
+      "offset": 0,
+      "min": 0,
+      "max": 100,
+      "notes": "A·100/255. Absoluta: cerrado no siempre es 0. Ejemplo 00 capturado en el Aveo 2014 el 2026-12-10.",
+      "examples": [
+        { "data": "00", "value": 0 },
+        { "data": "33", "value": 20 },
+        { "data": "FF", "value": 100 }
+      ]
+    },
+    {
+      "id": "engine.run_time",
+      "name": "Tiempo desde el arranque del motor",
+      "unit": "s",
+      "source": "j1979",
+      "address": "functional",
+      "service": "01",
+      "pid": "1F",
+      "decode": "linear",
+      "bytes": 2,
+      "signed": false,
+      "scale": 1,
+      "offset": 0,
+      "min": 0,
+      "max": 65535,
+      "examples": [
+        { "data": "012C", "value": 300 },
+        { "data": "0000", "value": 0 },
+        { "data": "FFFF", "value": 65535 }
+      ]
+    },
+    {
+      "id": "fuel.level",
+      "name": "Nivel de combustible",
+      "unit": "%",
+      "source": "j1979",
+      "address": "functional",
+      "service": "01",
+      "pid": "2F",
+      "decode": "linear",
+      "bytes": 1,
+      "signed": false,
+      "scale": 0.39215686274509803,
+      "offset": 0,
+      "min": 0,
+      "max": 100,
+      "notes": "A·100/255.",
+      "examples": [
+        { "data": "33", "value": 20 },
+        { "data": "00", "value": 0 },
+        { "data": "FF", "value": 100 }
+      ]
+    },
+    {
+      "id": "ambient.pressure",
+      "name": "Presión barométrica absoluta",
+      "unit": "kPa",
+      "source": "j1979",
+      "address": "functional",
+      "service": "01",
+      "pid": "33",
+      "decode": "linear",
+      "bytes": 1,
+      "signed": false,
+      "scale": 1,
+      "offset": 0,
+      "min": 0,
+      "max": 255,
+      "examples": [
+        { "data": "65", "value": 101 },
+        { "data": "00", "value": 0 },
+        { "data": "FF", "value": 255 }
+      ]
+    },
+    {
+      "id": "module.voltage",
+      "name": "Voltaje del módulo de control",
+      "unit": "V",
+      "source": "j1979",
+      "address": "functional",
+      "service": "01",
+      "pid": "42",
+      "decode": "linear",
+      "bytes": 2,
+      "signed": false,
+      "scale": 0.001,
+      "offset": 0,
+      "min": 0,
+      "max": 65.535,
+      "notes": "(256·A + B) / 1000. Lo mide la ECU; vehicle.battery_voltage lo mide el adaptador.",
+      "examples": [
+        { "data": "3458", "value": 13.4 },
+        { "data": "0000", "value": 0 },
+        { "data": "FFFF", "value": 65.535 }
+      ]
+    },
+    {
+      "id": "ambient.temp",
+      "name": "Temperatura ambiente",
+      "unit": "°C",
+      "source": "j1979",
+      "address": "functional",
+      "service": "01",
+      "pid": "46",
+      "decode": "linear",
+      "bytes": 1,
+      "signed": false,
+      "scale": 1,
+      "offset": -40,
+      "min": -40,
+      "max": 215,
+      "notes": "A − 40.",
+      "examples": [
+        { "data": "41", "value": 25 },
+        { "data": "00", "value": -40 },
+        { "data": "FF", "value": 215 }
+      ]
+    },
+    {
+      "id": "obd.monitor_status",
+      "name": "Estado de los monitores desde el borrado de DTC",
+      "source": "j1979",
+      "address": "functional",
+      "service": "01",
+      "pid": "01",
+      "decode": "bitfield",
+      "bytes": 4,
+      "fields": [
+        { "key": "mil", "name": "Testigo MIL encendido", "byte": 0, "bit": 7 },
+        { "key": "dtc_count", "name": "DTC confirmados", "byte": 0, "bit": 0, "width": 7 },
+        { "key": "compression_ignition", "name": "Encendido por compresión (diésel)", "byte": 1, "bit": 3 },
+        { "key": "misfire_supported", "name": "Monitor de fallos de encendido: disponible", "byte": 1, "bit": 0 },
+        { "key": "fuel_supported", "name": "Monitor de combustible: disponible", "byte": 1, "bit": 1 },
+        { "key": "components_supported", "name": "Monitor de componentes: disponible", "byte": 1, "bit": 2 },
+        { "key": "misfire_incomplete", "name": "Monitor de fallos de encendido: sin completar", "byte": 1, "bit": 4 },
+        { "key": "fuel_incomplete", "name": "Monitor de combustible: sin completar", "byte": 1, "bit": 5 },
+        { "key": "components_incomplete", "name": "Monitor de componentes: sin completar", "byte": 1, "bit": 6 },
+        { "key": "monitors_supported", "name": "Monitores no continuos disponibles (un bit por monitor)", "byte": 2, "bit": 0, "width": 8 },
+        { "key": "monitors_incomplete", "name": "Monitores no continuos sin completar (un bit por monitor)", "byte": 3, "bit": 0, "width": 8 }
+      ],
+      "notes": "Qué monitor es cada bit de C y D depende del tipo de encendido. Ejemplo 0007E100 capturado en el Aveo 2014 el 2026-12-10.",
+      "examples": [
+        { "data": "0007E100", "value": {"mil": false, "dtc_count": 0, "compression_ignition": false, "misfire_supported": true, "fuel_supported": true, "components_supported": true, "misfire_incomplete": false, "fuel_incomplete": false, "components_incomplete": false, "monitors_supported": 225, "monitors_incomplete": 0} },
+        { "data": "837F65A4", "value": {"mil": true, "dtc_count": 3, "compression_ignition": true, "misfire_supported": true, "fuel_supported": true, "components_supported": true, "misfire_incomplete": true, "fuel_incomplete": true, "components_incomplete": true, "monitors_supported": 101, "monitors_incomplete": 164} }
+      ]
     }
   ]
 }

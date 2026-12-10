@@ -104,6 +104,97 @@ static void check_unsupported_pid(void)
     assert(telemetry_collect(&simulated, NULL, 8, &sample) && !sample.partial);
 }
 
+// Transporte que contesta cualquier PID con 10 00 00 00 y cuenta cuántas veces se pidió.
+typedef struct {
+    unsigned asked[256];
+    unsigned total;
+    int failing; // PID que no contesta, o -1
+} counter_t;
+
+static size_t count_request(void *context, uint8_t service, const uint8_t *data, size_t data_len,
+                            uint8_t *response, size_t capacity)
+{
+    counter_t *c = context;
+    assert(service == 0x01 && data_len == 1 && capacity >= 4);
+    ++c->asked[data[0]];
+    ++c->total;
+    if (data[0] == c->failing) {
+        return 0;
+    }
+    const size_t length = capacity < 6 ? capacity : 6;
+    memcpy(response, (const uint8_t[]){0x41, data[0], 0x10, 0, 0, 0}, length);
+    return length;
+}
+
+static obd_pids_t make_pids(const uint8_t *list, size_t count)
+{
+    obd_pids_t pids;
+    memset(&pids, 0, sizeof pids);
+    pids.known = pids.complete = true;
+    for (size_t i = 0; i < count; ++i) {
+        obd_pid_set_add(&pids.all, list[i]);
+    }
+    return pids;
+}
+
+// Los PID lentos se turnan sin alargar la muestra: siempre tres solicitudes.
+static void check_rotation(void)
+{
+    counter_t c = {.failing = -1};
+    const obd_transport_t transport = {.request = count_request, .context = &c};
+    const uint8_t list[] = {0x04, 0x05, 0x0C, 0x0D, 0x0F, 0x13}; // 13: no está en el catálogo
+    const obd_pids_t pids = make_pids(list, sizeof list);
+    telemetry_rotation_t rotation;
+    telemetry_sample_t sample;
+
+    memset(&rotation, 0, sizeof rotation);
+    for (unsigned i = 0; i < 10; ++i) {
+        assert(telemetry_collect_rotating(&transport, &pids, &rotation, i, &sample));
+        assert(c.total == 3 * (i + 1));
+        assert(sample.sequence == i && sample.coolant_c == -24.0 && !sample.partial);
+    }
+    assert(c.asked[0x0C] == 10 && c.asked[0x0D] == 10);
+    assert(c.asked[0x05] == 2); // la primera y cada TELEMETRY_COOLANT_EVERY
+    assert(c.asked[0x04] == 4 && c.asked[0x0F] == 4 && c.asked[0x13] == 0);
+    assert(rotation.valid[OBD_PARAM_ENGINE_LOAD] && rotation.valid[OBD_PARAM_ENGINE_INTAKE_TEMP]);
+    assert(rotation.values[OBD_PARAM_ENGINE_INTAKE_TEMP] == -24.0);
+    assert(!rotation.valid[OBD_PARAM_ENGINE_THROTTLE]);
+    assert(rotation.cycles == 3);
+
+    // Un PID lento que calla deja de tener valor, pero la muestra sale.
+    c.failing = 0x04;
+    for (unsigned i = 0; i < 5; ++i) {
+        assert(telemetry_collect_rotating(&transport, &pids, &rotation, i, &sample));
+    }
+    assert(!rotation.valid[OBD_PARAM_ENGINE_LOAD] && rotation.valid[OBD_PARAM_ENGINE_INTAKE_TEMP]);
+
+    // El refrigerante sí es obligatorio: si calla cuando le toca, no hay muestra, y no se
+    // sigue publicando el valor viejo.
+    c.failing = 0x05;
+    for (unsigned i = 0; i < 4; ++i) {
+        assert(!telemetry_collect_rotating(&transport, &pids, &rotation, i, &sample));
+    }
+
+    // Sin la lista de PIDs, o sin PIDs lentos, es lo de siempre.
+    const obd_pids_t basic = make_pids((const uint8_t[]){0x05, 0x0C, 0x0D}, 3);
+    const obd_pids_t *cases[] = {NULL, &basic};
+    for (size_t k = 0; k < 2; ++k) {
+        c = (counter_t){.failing = -1};
+        memset(&rotation, 0, sizeof rotation);
+        for (unsigned i = 0; i < 7; ++i) {
+            assert(telemetry_collect_rotating(&transport, cases[k], &rotation, i, &sample));
+        }
+        assert(c.asked[0x05] == 7 && c.total == 21);
+    }
+
+    // Sin refrigerante: muestra incompleta, pero los lentos se leen igual.
+    c = (counter_t){.failing = -1};
+    memset(&rotation, 0, sizeof rotation);
+    const obd_pids_t no_coolant = make_pids((const uint8_t[]){0x04, 0x0C, 0x0D}, 3);
+    assert(telemetry_collect_rotating(&transport, &no_coolant, &rotation, 0, &sample));
+    assert(sample.partial && c.asked[0x05] == 0 && c.asked[0x04] == 1);
+}
+
 static void check_rejected_initialization(void)
 {
     const exchange_t exchanges[] = {
@@ -201,6 +292,7 @@ int main(void)
 
     check_elm327();
     check_unsupported_pid();
+    check_rotation();
     check_rejected_initialization();
     check_failed_sample(NULL);
     check_failed_sample("NO DATA\r>");

@@ -4,39 +4,114 @@
 #include <stdio.h>
 #include <string.h>
 
-bool telemetry_collect(const obd_transport_t *transport, const obd_pids_t *pids,
-                       unsigned sequence, telemetry_sample_t *sample)
+enum { MODE_CURRENT_DATA = 0x01, COOLANT = 0x05, RPM = 0x0C, SPEED = 0x0D };
+
+static bool read_pid(const obd_transport_t *transport, uint8_t pid, double *value)
+{
+    uint8_t response[4];
+    size_t length;
+    return obd_request_pid(transport, pid, response, sizeof response, &length) == OBD_OK &&
+           obd_decode(pid, response, length, value);
+}
+
+static bool in_catalog(uint8_t pid)
+{
+    for (unsigned i = 0; i < OBD_PARAM_COUNT; ++i) {
+        if (OBD_PARAMS[i].service == MODE_CURRENT_DATA && OBD_PARAMS[i].pid == pid) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// El siguiente PID lento que soporta el vehículo, o 0 si no hay. Solo con la lista conocida:
+// preguntar a ciegas costaría un NO DATA por cada uno.
+static uint8_t next_slow_pid(telemetry_rotation_t *rotation, const obd_pids_t *pids)
+{
+    if (!rotation || !pids || !pids->known) {
+        return 0;
+    }
+    for (unsigned i = 0; i <= UINT8_MAX; ++i) {
+        const unsigned position = rotation->next + i;
+        const uint8_t pid = (uint8_t)position;
+        if (pid != COOLANT && pid != RPM && pid != SPEED && in_catalog(pid) &&
+            obd_pid_set_has(&pids->all, pid)) {
+            if (position > UINT8_MAX) {
+                ++rotation->cycles;
+            }
+            rotation->next = (uint8_t)(pid + 1);
+            return pid;
+        }
+    }
+    return 0;
+}
+
+static void read_slow_pid(const obd_transport_t *transport, uint8_t pid,
+                          telemetry_rotation_t *rotation)
+{
+    uint8_t response[6]; // eco y hasta 4 bytes de datos
+    size_t length;
+    const bool ok =
+        obd_request_pid(transport, pid, response, sizeof response, &length) == OBD_OK;
+    for (unsigned i = 0; i < OBD_PARAM_COUNT; ++i) {
+        if (OBD_PARAMS[i].service == MODE_CURRENT_DATA && OBD_PARAMS[i].pid == pid) {
+            rotation->valid[i] = ok && obd_decode_param((obd_param_t)i, response, length,
+                                                        &rotation->values[i]);
+        }
+    }
+}
+
+bool telemetry_collect_rotating(const obd_transport_t *transport, const obd_pids_t *pids,
+                                telemetry_rotation_t *rotation, unsigned sequence,
+                                telemetry_sample_t *sample)
 {
     if (!transport || !transport->request || !sample) {
         return false;
     }
 
-    // Las RPM (la primera) se piden siempre: de ellas depende el reposo.
-    const uint8_t wanted[] = {0x0C, 0x0D, 0x05};
-    double values[sizeof wanted] = {0};
-    bool partial = false;
+    double rpm;
+    double speed = 0.0;
+    double coolant = 0.0;
+    const bool has_speed = obd_pid_supported(pids, SPEED);
+    const bool has_coolant = obd_pid_supported(pids, COOLANT);
 
-    for (size_t i = 0; i < sizeof wanted; ++i) {
-        uint8_t response[4];
-        size_t length;
-        if (i > 0 && !obd_pid_supported(pids, wanted[i])) {
-            partial = true;
-            continue;
-        }
-        if (obd_request_pid(transport, wanted[i], response, sizeof response, &length) != OBD_OK ||
-            !obd_decode(wanted[i], response, length, &values[i])) {
+    // Las RPM se piden siempre: de ellas depende el reposo.
+    if (!read_pid(transport, RPM, &rpm) || (has_speed && !read_pid(transport, SPEED, &speed))) {
+        return false;
+    }
+
+    const bool coolant_due =
+        has_coolant && (!rotation || rotation->turn % TELEMETRY_COOLANT_EVERY == 0);
+    const uint8_t slow = coolant_due ? 0 : next_slow_pid(rotation, pids);
+    if (slow != 0) {
+        read_slow_pid(transport, slow, rotation);
+        coolant = rotation->values[OBD_PARAM_ENGINE_COOLANT_TEMP];
+    } else if (has_coolant) {
+        if (!read_pid(transport, COOLANT, &coolant)) {
             return false;
         }
+        if (rotation) {
+            rotation->values[OBD_PARAM_ENGINE_COOLANT_TEMP] = coolant;
+        }
+    }
+    if (rotation) {
+        ++rotation->turn;
     }
 
     sample->sequence = sequence;
-    sample->rpm = values[0];
-    sample->speed_kmh = values[1];
-    sample->coolant_c = values[2];
+    sample->rpm = rpm;
+    sample->speed_kmh = speed;
+    sample->coolant_c = coolant;
     sample->has_battery_v = false;
     sample->battery_v = 0.0;
-    sample->partial = partial;
+    sample->partial = !has_speed || !has_coolant;
     return true;
+}
+
+bool telemetry_collect(const obd_transport_t *transport, const obd_pids_t *pids,
+                       unsigned sequence, telemetry_sample_t *sample)
+{
+    return telemetry_collect_rotating(transport, pids, NULL, sequence, sample);
 }
 
 bool telemetry_collect_simulated(unsigned step, telemetry_sample_t *sample)

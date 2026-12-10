@@ -50,6 +50,7 @@ typedef struct {
     bool is_signed;
     double scale;
     double offset;
+    const char *id; // el de vehicle-db/
 } obd_param_def_t;
 
 extern const obd_param_def_t OBD_PARAMS[OBD_PARAM_COUNT];
@@ -141,7 +142,7 @@ def generate(paths):
                         name = "OBD_PARAM_" + ident.upper().replace(".", "_")
                         if name in table:
                             raise ValueError(f"{name} repetido")
-                        table[name] = f"    [{name}] = {{{values}}},"
+                        table[name] = f'    [{name}] = {{{values}, "{ident}"}},'
                 except KeyError as error:
                     raise ValueError(f"{definition.get('id', '?')}: falta {error}") from None
                 except ValueError as error:

@@ -116,6 +116,16 @@ bool elm327_fake_reply(elm327_fake_t *fake, const char *command, char *response,
     if (mask) {
         return reply_obd(response, capacity, mask);
     }
+    // Aveo 2014 en ralentí (docs/bitacora/2026-12-10-aveo-pids.md).
+    static const char *const aveo[][2] = {
+        {"0101", "41010007E100"}, {"0104", "41040B"}, {"0106", "410680"}, {"0107", "410777"},
+        {"010B", "410B1C"}, {"010E", "410E85"}, {"010F", "410F5F"}, {"0111", "411100"},
+    };
+    for (size_t i = 0; i < sizeof aveo / sizeof aveo[0]; ++i) {
+        if (strcmp(cmd, aveo[i][0]) == 0) {
+            return reply_obd(response, capacity, aveo[i][1]);
+        }
+    }
     if (strcmp(cmd, "010C") == 0) {
         snprintf(text, sizeof text, "410C%04X", (unsigned)(fake->rpm * 4.0));
     } else if (strcmp(cmd, "010D") == 0) {
