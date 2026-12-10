@@ -18,6 +18,7 @@ qué se encontró. Sirve para comparar sesiones y para no repetir pruebas.
 | [2026-12-07](2026-12-07-aveo.md) | Aveo 2014 | Laptop + V-LINK | Primera lectura real, VIN, protocolo aprendido, reposo con motor apagado (M0.4–M0.6) |
 | [2026-12-09](2026-12-09-aveo-esp8266.md) | Aveo 2014 | ESP8266 (puente) + laptop + V-LINK | Cliente OBD del firmware en un microcontrolador, reposo, cortes del enlace |
 | [2026-12-10](2026-12-10-aveo-pids.md) | Aveo 2014 | Laptop + V-LINK; ESP8266 (puente) | PIDs soportados y respuestas con cabeceras (M1.3) |
+| [2026-12-10](2026-12-10-aveo-esp32.md) | Aveo 2014 | ESP32 (puente) + laptop + V-LINK | Primera prueba en ESP32, rotación J1979 y despertar en ~6 s tras corte largo (M0.6) |
 
 ## Plantilla
 
