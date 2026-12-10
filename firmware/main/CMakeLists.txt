@@ -1,1 +1,24 @@
-idf_component_register(SRCS main.c PRIV_REQUIRES freertos obd telemetry)
+idf_component_register(
+    SRCS
+        main.c
+        bt_spp_stream.c
+        device_config.c
+        hal_buzzer_idf.c
+        hal_oled_idf.c
+        power_ctrl.c
+    PRIV_REQUIRES
+        freertos
+        obd
+        elm327
+        telemetry
+        device
+        bt
+        nvs_flash
+        esp_pm
+        esp_timer
+        esp_driver_i2c
+        esp_driver_ledc
+        esp_driver_gpio
+        esp_driver_uart
+        log
+)
