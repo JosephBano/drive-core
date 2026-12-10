@@ -233,8 +233,10 @@ bool elm327_read_voltage(elm327_link_t *link, double *volts)
         double value = strtod(line, &end);
         // Admite espacios alrededor de la V ("12.4 V", "12.4V "), como el catálogo.
         const char *unit = end + strspn(end, " ");
-        const char *after = unit + 1 + strspn(unit + 1, " ");
-        if (end != line && isdigit((unsigned char)*line) && (*unit == 'V' || *unit == 'v') &&
+        bool has_unit = *unit == 'V' || *unit == 'v';
+        // Sin unidad, `unit` puede ser el terminador: no se avanza más allá.
+        const char *after = has_unit ? unit + 1 + strspn(unit + 1, " ") : unit;
+        if (end != line && isdigit((unsigned char)*line) && has_unit &&
             (*after == '\r' || *after == '\n' || *after == '\0' || *after == '>') &&
             value >= 0.0 && value <= 40.0) {
             *volts = value;

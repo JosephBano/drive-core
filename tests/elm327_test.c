@@ -385,6 +385,16 @@ static void check_bus_init_and_voltage(void)
     link_mock_t spaced = {"ATRV\r", " 13.2V\r\r>", 0, 0};
     elm327_link_t spaced_link = ELM327_LINK(mock_exchange, &spaced);
     assert(elm327_read_voltage(&spaced_link, &volts) && fabs(volts - 13.2) < 1e-9);
+    // Respuestas que llenan el búfer (48 bytes) y acaban en un número o en espacios: no se
+    // lee más allá del terminador (lo detecta AddressSanitizer).
+    const char *full[] = {">\r                                         12.4",
+                          ">\r                                             "};
+    for (size_t i = 0; i < sizeof full / sizeof full[0]; ++i) {
+        assert(strlen(full[i]) == 47);
+        link_mock_t edge = {"ATRV\r", full[i], 0, 0};
+        elm327_link_t edge_link = ELM327_LINK(mock_exchange, &edge);
+        assert(!elm327_read_voltage(&edge_link, &volts));
+    }
     // Espacios alrededor de la V, como acepta el catálogo (ascii_number).
     const char *loose[] = {"12.4 V\r\r>", "12.4V \r\r>", "12.4 v \r>"};
     for (size_t i = 0; i < sizeof loose / sizeof loose[0]; ++i) {
