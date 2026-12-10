@@ -8,7 +8,7 @@ La demo actual genera respuestas OBD-II ficticias, decodifica RPM, velocidad y t
 
 ## Probar sin hardware
 
-Con Make y un compilador de C, ejecuta desde la raíz:
+Con Make, CMake 3.20 o posterior y un compilador de C, ejecuta desde la raíz:
 
 ```sh
 make -s simulate
@@ -55,7 +55,7 @@ no lo compartas.
 
 Para probar el cliente del firmware en una placa real antes de tener el cliente Bluetooth del
 ESP32: la placa (ESP8266 o ESP32, por USB) corre `obd_client` y la PC solo reenvía los bytes
-al adaptador. Pantalla, buzzer y potenciómetro de silencio: pines en `firmware/arduino/hal_*.cpp`.
+al adaptador. Pantalla, buzzer y potenciómetro de silencio: pines en `firmware/targets/arduino/hal_*.cpp`.
 
 ```sh
 make bridge-upload                                  # BRIDGE_FQBN=esp8266:esp8266:nodemcuv2 PORT=/dev/ttyUSB0
@@ -105,7 +105,7 @@ genera `build/uf2.bin` con `idf.py uf2` y selecciona **Upload Firmware and Start
 
 | Ruta | Contenido |
 | --- | --- |
-| `firmware/` | ESP-IDF, FreeRTOS, simulador OBD-II y configuración Wokwi |
+| `firmware/` | ESP-IDF, FreeRTOS, simulador OBD-II y configuración Wokwi ([estructura](#estructura-del-firmware)) |
 | `contracts/` | Formato de la telemetría |
 | `vehicle-db/` | [Catálogo de parámetros](vehicle-db/README.md): consultas (PID/DID) y señales difundidas, validado contra `docs/seguridad.md` |
 | `tests/` | Pruebas que se ejecutan en el computador |
@@ -113,5 +113,27 @@ genera `build/uf2.bin` con `idf.py uf2` y selecciona **Upload Firmware and Start
 | `hardware/` | Espacio para esquemáticos y PCB |
 | `enclosure/` | Espacio para los modelos de carcasa |
 | `docs/` | [Validación en banco](docs/validacion.md), [visión](docs/vision.md), [seguridad](docs/seguridad.md), [vehículos](docs/vehiculos.md), [contrato v3](docs/contrato-v3.md) y [roadmap con issues](docs/roadmap.md) |
+
+### Estructura del firmware
+
+```text
+firmware/
+  main/            arranque (main.c)
+  components/
+    obd/           protocolo OBD, política de servicios, cadencia y DTC
+    elm327/        adaptador ELM327: comandos, sesión y protocolos aprendidos
+    telemetry/     muestras, GNSS, alertas y sincronización
+    device/        ciclo del dispositivo: cliente OBD y reposo
+  targets/         sketches de Wokwi y de banco, y su HAL de Arduino
+```
+
+- Cada componente publica sus cabeceras en `include/` y declara en su `CMakeLists.txt` de cuáles
+  depende: `obd` de ninguno, `elm327` y `telemetry` de `obd`, y `device` de los tres. Incluir
+  otro sin declararlo, o crear un ciclo, hace fallar `make test`.
+- Un módulo nuevo va en un componente existente: basta con agregar el `.c` y el `.h`. Las pruebas
+  son los archivos `tests/*_test.c`. Ninguno se agrega a mano a una lista.
+- Un componente nuevo solo se justifica si depende de otro hardware o se puede reemplazar entero;
+  se agrega a la lista de `tests/CMakeLists.txt`.
+- Los nombres de archivo no se repiten: los sketches copian todos los componentes a una carpeta.
 
 Licencia [MIT](LICENSE).

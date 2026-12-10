@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Puente de banco: reenvía bytes entre la placa (USB) y el adaptador ELM327 (Bluetooth).
 
-La placa corre el cliente OBD del firmware (firmware/bench-bridge.ino.inc) y decide todo;
+La placa corre el cliente OBD del firmware (firmware/targets/bench/bench-bridge.ino.inc) y decide todo;
 este programa solo transporta bytes y registra. Con --fake responde un ELM327 simulado,
 para probar la cadena sin el vehículo. Solo biblioteca estándar (Linux).
 

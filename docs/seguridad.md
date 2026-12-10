@@ -35,17 +35,17 @@ La capa de transporte **rechaza** cualquier servicio fuera de esta lista antes d
 | `34` / `35` / `36` / `37` | Descarga y carga de memoria (flasheo) | Bloqueado |
 | `3D` | WriteMemoryByAddress | Bloqueado |
 
-Cualquier servicio que no aparezca está bloqueado por defecto. Para ampliar la lista hace falta un cambio explícito en este documento y en `firmware/main/obd_policy.c`.
+Cualquier servicio que no aparezca está bloqueado por defecto. Para ampliar la lista hace falta un cambio explícito en este documento y en `firmware/components/obd/src/obd_policy.c`.
 
 El catálogo de parámetros también la respeta: `tools/vehicle_db.py` lee esta tabla y rechaza cualquier definición de `vehicle-db/` con un servicio que no esté permitido para su fuente.
 
-La lista se aplica en `obd_policy_authorize()` (`firmware/main/obd_policy.c`), que registra cada rechazo. `tests/obd_policy_test.c` lee esta tabla y comprueba los 256 valores posibles, con y sin la bandera `DRIVECORE_OBD_EXTENDED_SERVICES`, que habilita `19`, `21` y `22` y queda desactivada hasta M4. La prueba también fija a mano los servicios bloqueados, así que no basta con editar la tabla para desbloquear uno.
+La lista se aplica en `obd_policy_authorize()` (`firmware/components/obd/src/obd_policy.c`), que registra cada rechazo. `tests/obd_policy_test.c` lee esta tabla y comprueba los 256 valores posibles, con y sin la bandera `DRIVECORE_OBD_EXTENDED_SERVICES`, que habilita `19`, `21` y `22` y queda desactivada hasta M4. La prueba también fija a mano los servicios bloqueados, así que no basta con editar la tabla para desbloquear uno.
 
 Si en el futuro se ofrece borrar DTC, sería una acción manual desde la app, con confirmación, motor apagado y registro. Se evaluaría como una decisión aparte, nunca como comportamiento automático.
 
 ## Comportamiento en el bus
 
-- **Cadencia limitada:** toda solicitud pasa por `obd_limiter` (`firmware/main/obd_limiter.c`), que espera al menos 60 ms desde el fin de la respuesta anterior (KWP2000 exige P3min ≥ 55 ms) y admite como máximo 10 solicitudes en cualquier ventana de 1 s. Ambos valores son configurables; el tope por segundo no puede superar 20. `tests/obd_limiter_test.c` recorre telemetría, DTC y VIN con un reloj simulado y comprueba los dos límites. La cadencia actual es de 1 muestra/s con 3 PIDs, más `03`/`07`/`0A` cada minuto.
+- **Cadencia limitada:** toda solicitud pasa por `obd_limiter` (`firmware/components/obd/src/obd_limiter.c`), que espera al menos 60 ms desde el fin de la respuesta anterior (KWP2000 exige P3min ≥ 55 ms) y admite como máximo 10 solicitudes en cualquier ventana de 1 s. Ambos valores son configurables; el tope por segundo no puede superar 20. `tests/obd_limiter_test.c` recorre telemetría, DTC y VIN con un reloj simulado y comprueba los dos límites. La cadencia actual es de 1 muestra/s con 3 PIDs, más `03`/`07`/`0A` cada minuto.
 - **Sin martillar al reconectar:** si el adaptador no responde, el enlace cae o el bus contesta `UNABLE TO CONNECT` o `BUS ERROR`, la sesión (`elm327_session.c`) se desconecta y reintenta con espera creciente (1 s, 2 s, 4 s… hasta 60 s) sin tocar el enlace mientras espera. Un `NO DATA` en un PID no cuenta como pérdida de conexión.
 - **Nunca un `\r` suelto:** ante una línea vacía el ELM327 repite el último comando, que podría haber enviado otra app (p. ej. `04`) sin pasar por la política. El controlador solo envía comandos que empiezan por un carácter visible y terminan en `\r` (rechaza vacíos, un `\r` suelto o solo espacios); para vaciar la entrada se lee sin transmitir.
 - **Direccionamiento:** las solicitudes legisladas usan la dirección funcional (`0x7DF` en CAN de 11 bits). Las solicitudes ampliadas usan la dirección física del módulo indicada en el perfil.
@@ -54,7 +54,7 @@ Si en el futuro se ofrece borrar DTC, sería una acción manual desde la app, co
 
 ## Reposo y batería
 
-- Con el motor apagado, DriveCore **deja de consultar** para que los módulos puedan dormirse. Lo decide `power_monitor` (`firmware/main/power_monitor.c`):
+- Con el motor apagado, DriveCore **deja de consultar** para que los módulos puedan dormirse. Lo decide `power_monitor` (`firmware/components/device/src/power_monitor.c`):
 
   | Estado | Qué hace | Pasa a |
   | --- | --- | --- |

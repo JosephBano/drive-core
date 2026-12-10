@@ -78,7 +78,7 @@ Salió de la auditoría del 2026-12-09. Se intercala con los milestones en el pu
 
 | | Issue | Cuándo | Depende de |
 | --- | --- | --- | --- |
-| [ ] | [#33](https://github.com/JosephBano/drive-core/issues/33) `firmware/main` por dominio; núcleo como biblioteca | Junto con M1.2 o justo después | — |
+| [x] | [#33](https://github.com/JosephBano/drive-core/issues/33) Firmware en componentes de ESP-IDF con dependencias declaradas | Antes de M1.2 | — |
 | [ ] | [#32](https://github.com/JosephBano/drive-core/issues/32) Ciclo del dispositivo separado del adaptador ELM327 | Antes de M2.2; requisito de M4.4 y M4.6 | #33 |
 | [ ] | [#34](https://github.com/JosephBano/drive-core/issues/34) Un solo firmware de producto en ESP-IDF | Con el ESP32; antes de M3.1 | #10, #32 |
 
