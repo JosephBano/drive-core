@@ -37,10 +37,16 @@ Si el sistema no deja instalar paquetes con pip (Arch, Debian), con [uv](https:/
 make test test-contracts test-mobile PYTHON="uv run --with-requirements tests/requirements.txt python3"
 ```
 
-La validación de contratos usa la telemetría v1 y v2 y el estado v1 que generan los serializadores
-C, además de las muestras de `tests/fixtures/`. `make simulate TELEMETRY_VERSION=2` emite v2 con
-GNSS simulado y DTC leídos por el servicio 03. El esquema SQLite se prueba en memoria con claves
-foráneas activadas.
+La validación de contratos comprueba la telemetría v1, v2 y v3 y el estado v1 que generan
+los serializadores C, además de los ejemplos de `tests/fixtures/`. El esquema SQLite se prueba
+en memoria con claves foráneas activadas.
+
+```sh
+make -s simulate TELEMETRY_VERSION=3 > viaje.jsonl
+```
+
+El simulador v3 usa el ciclo del firmware y genera una cabecera `session-v1` seguida de 20
+muestras con GNSS y DTC simulados. `TELEMETRY_VERSION=2` selecciona la salida v2 y `make simulate`+sin opciones emite v1.
 
 ## Con un adaptador ELM327 real
 
@@ -72,11 +78,15 @@ ELM327 SPP. El ESP32 guarda la dirección y reinicia. `STATUS` muestra el modo, 
 y el estado de la microSD. Envía `SIM` para borrar la MAC y volver a la simulación.
 `BT_SLEEP on` desconecta el enlace SPP durante el reposo para permitir el *light sleep*.
 `BT_SLEEP off` conserva el enlace Bluetooth en reposo y es la opción por defecto.
+El firmware emite v2 por defecto. `TELEMETRY 3` guarda v3 en NVS y reinicia. `TELEMETRY 2`
+restablece v2. `STATUS` muestra la versión activa en `telemetry` y la guardada en `telemetry_config`.
+Si el arranque de v3 falla, la captura sigue en v2 y la consola queda disponible.
 
-Conecta la microSD FAT32 por SPI con GPIO 5 (CS), 18 (SCK), 19 (MISO) y 23 (MOSI). Cada
-muestra se emite en el monitor y se añade a `/telemetry.jsonl` en la tarjeta. Si el montaje
-o la escritura fallan, la captura sigue por UART. Después de corregir el problema o
-reinsertar la tarjeta, reinicia el ESP32 para reanudar el registro.
+Conecta la microSD FAT32 por SPI con GPIO 5 (CS), 18 (SCK), 19 (MISO) y 23 (MOSI). La v2 se
+añade a `/telemetry.jsonl`. La v3 crea un archivo `/<trip_id>.jsonl` por viaje, con la sesión
+en la primera línea. En v3 la sesión puede contener el VIN del vehículo. Ambas versiones se
+emiten también por UART. Si falla el montaje o la escritura, la captura sigue por UART.
+Después de corregir el problema o reinsertar la tarjeta, reinicia el ESP32 para reanudar el registro.
 
 ### Puente de banco por USB
 
@@ -124,7 +134,7 @@ idf.py build
 Abre `firmware/` como carpeta de trabajo en VS Code y ejecuta **Wokwi: Start Simulator**, o ejecuta
 `wokwi-cli .` desde ese directorio con el CLI configurado. Wokwi usa el manifiesto, las imágenes de
 flash y el ELF generados por el build. El firmware nativo usa el mismo cliente y adaptador
-simulado que el arnés Arduino, emite `telemetry-v2` en el monitor serie y apaga la OLED al
+simulado que el arnés Arduino, emite `telemetry-v2` por defecto y apaga la OLED al
 entrar en reposo. El GPIO 27 controla la llave simulada.
 Para cargarlo en la [plantilla web de firmware personalizado](https://wokwi.com/projects/345965837035766355),
 genera `build/uf2.bin` con `idf.py uf2` y selecciona **Upload Firmware and Start Simulation…**.

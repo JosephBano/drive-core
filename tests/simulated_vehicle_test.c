@@ -9,6 +9,8 @@ typedef struct {
     uint32_t now;
     unsigned count;
     char line[512];
+    char trip_id[32];
+    unsigned sessions;
 } capture_t;
 
 static uint32_t now_ms(void *context)
@@ -54,9 +56,87 @@ static void check_invalid_arguments(void)
     assert(!adapter.read_voltage(adapter.context, NULL));
 }
 
+static void emit_v3(void *context, const char *trip, bool session, const char *line)
+{
+    capture_t *capture = context;
+    if (session) {
+        assert(strstr(line, "\"type\":\"session\""));
+        assert(strstr(line, "\"supported_pids\":[\"01:05\",\"01:0C\",\"01:0D\"]"));
+        assert(strstr(line, trip) && strcmp(trip, capture->trip_id) != 0);
+        snprintf(capture->trip_id, sizeof capture->trip_id, "%s", trip);
+        ++capture->sessions;
+    } else {
+        assert(capture->sessions && strcmp(trip, capture->trip_id) == 0);
+        emit_line(context, line);
+    }
+}
+
+static void check_trips(void)
+{
+    capture_t capture = {.now = UINT32_MAX - 500};
+    simulated_vehicle_t vehicle = {.engine_on = true};
+    obd_client_t client;
+    const obd_client_config_t config = {1000, 5000, false};
+    const obd_clock_t clock = {now_ms, sleep_ms, &capture};
+    const obd_client_io_t io = {log_line, emit_line, NULL, &capture};
+    char line[TELEMETRY_V3_JSON_MAX];
+    const obd_client_v3_t v3 = {
+        .device_id = "test", .firmware = "host", .boot_id = 17, .emit = emit_v3,
+        .buffer = line, .size = sizeof line,
+    };
+    assert(obd_client_init(&client, &config, simulated_vehicle_adapter(&vehicle), clock, io, NULL));
+    assert(obd_client_enable_v3(&client, &v3));
+    assert(cycle(&client, &vehicle, &capture));
+    assert(capture.sessions == 1 && capture.count == 1);
+    assert(strstr(capture.line, "\"sequence\":0"));
+    assert(client.uptime_ms >= UINT32_MAX - 500);
+    vehicle.connected = false;
+    assert(cycle(&client, &vehicle, &capture));
+    assert(capture.sessions == 1 && capture.count == 2);
+    assert(strstr(capture.line, "\"sequence\":1"));
+    assert(client.uptime_ms > UINT32_MAX);
+
+    vehicle.engine_on = false;
+    assert(!cycle(&client, &vehicle, &capture));
+    const uint32_t stopped = capture.now;
+    while (client.power.state != POWER_SLEEP) {
+        assert(!cycle(&client, &vehicle, &capture));
+        assert(capture.now - stopped <= client.power.config.confirm_ms + 1000);
+    }
+    assert(capture.sessions == 1 && capture.count == 2);
+    vehicle.engine_on = true;
+    capture.now = client.power.next_voltage_probe_ms;
+    assert(!cycle(&client, &vehicle, &capture));
+    assert(cycle(&client, &vehicle, &capture));
+    assert(capture.sessions == 2 && capture.count == 3);
+    assert(strstr(capture.line, "\"sequence\":0"));
+}
+
+static void check_v3_validation_preserves_v2(void)
+{
+    capture_t capture = {0};
+    simulated_vehicle_t vehicle = {.engine_on = true};
+    obd_client_t client;
+    const obd_client_config_t config = {1000, 5000, false};
+    const obd_clock_t clock = {now_ms, sleep_ms, &capture};
+    const obd_client_io_t io = {log_line, emit_line, NULL, &capture};
+    char line[TELEMETRY_V3_JSON_MAX];
+    const obd_client_v3_t invalid = {
+        .device_id = "test", .firmware = "versi\xc3\xb3n", .boot_id = 17, .emit = emit_v3,
+        .buffer = line, .size = sizeof line,
+    };
+    assert(obd_client_init(&client, &config, simulated_vehicle_adapter(&vehicle), clock, io, NULL));
+    assert(!obd_client_enable_v3(&client, &invalid));
+    assert(cycle(&client, &vehicle, &capture));
+    assert(capture.sessions == 0 && capture.count == 1);
+    assert(strstr(capture.line, "\"version\":2"));
+}
+
 int main(void)
 {
     check_invalid_arguments();
+    check_v3_validation_preserves_v2();
+    check_trips();
     capture_t capture = {0};
     simulated_vehicle_t vehicle = {.engine_on = true};
     obd_client_t client;

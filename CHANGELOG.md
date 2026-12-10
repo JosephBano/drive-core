@@ -13,5 +13,6 @@ y este proyecto sigue [Versionado Semántico](https://semver.org/lang/es/).
 - Desacople del ciclo del dispositivo respecto al adaptador ELM327 mediante `vehicle_adapter_t`.
 - Catálogo de parámetros en `vehicle-db/` con generación de tabla C y descubrimiento de PIDs soportados (SAE J1979).
 - Esquemas JSON para `telemetry-v1`, `telemetry-v2`, `telemetry-v3`, `session-v1` y `sync-status-v1` con validación automatizada.
+- Salida `telemetry-v3` seleccionable en ESP32 y en el simulador, con cabecera `session-v1` y un archivo JSONL por viaje en la microSD.
 - Cliente de sincronización reanudable y esquema SQLite offline-first en `mobile/`.
 - Guía de contribución (`CONTRIBUTING.md`), plantillas de issues/PR, escaneo de secretos con Gitleaks, sanitizers (ASan/UBSan), análisis estático (`cppcheck`, `ruff`), SonarQube Cloud y flujo automático de versionado en GitHub Releases.

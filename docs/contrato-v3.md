@@ -14,6 +14,13 @@ El contrato v2 tiene campos fijos (`rpm`, `speed_kmh`, `coolant_c` y el opcional
 
 Hay dos tipos de registro en el mismo JSONL del viaje. El primero de cada viaje es una **sesión**; los siguientes son **muestras**.
 
+En el ESP32, el viaje comienza con la primera muestra tras arrancar o salir de reposo.
+Una reconexión del adaptador durante la marcha conserva el viaje y su secuencia. Cada viaje
+empieza en la secuencia 0, se emite por UART y se guarda en un archivo `<trip_id>.jsonl` en la microSD.
+El identificador combina un contador de arranque reservado en NVS, un valor del generador del
+ESP32 y el número de viaje dentro del arranque. El contador distingue reinicios en modo SIM
+mientras se conserve la NVS del dispositivo.
+
 ### Registro de sesión (`session-v1`)
 
 ```json
@@ -73,7 +80,7 @@ Hay dos tipos de registro en el mismo JSONL del viaje. El primero de cada viaje 
 
 ## Compatibilidad y migración
 
-1. El firmware conserva la salida v2 por defecto. v3 se activa por configuración y pasa a ser el valor por defecto cuando la app lo soporte.
+1. El firmware conserva la salida v2 por defecto. `TELEMETRY 3` activa v3 en el ESP32 y guarda la selección en NVS. `TELEMETRY 2` vuelve a v2. El cambio se aplica al reiniciar.
 2. La app acepta v1, v2 y v3, y distingue por `version`/`type`.
 3. SQLite agrega una tabla de valores por parámetro, sin romper `telemetry_samples`:
 
@@ -93,7 +100,18 @@ Hay dos tipos de registro en el mismo JSONL del viaje. El primero de cada viaje 
 
 ## Tamaño
 
-Una muestra con 4 parámetros ocupa unos 250 bytes, frente a unos 150 en v2. A 1 muestra/s son unos 0,9 MB por hora en la microSD, aceptable. Si llegara a ser un problema, se evaluará una variante compacta (CBOR o claves numéricas del catálogo) sin cambiar el modelo.
+`make test-contracts` valida el viaje que genera el simulador v3 y mide cada línea de muestra,
+incluido el LF. El recorrido de 20 muestras, con cuatro parámetros, GNSS y hasta tres DTC,
+dio estas medidas.
+
+| Salida | Mínimo | Promedio | Máximo |
+| --- | ---: | ---: | ---: |
+| v2 | 188 B | 198,65 B | 215 B |
+| v3 | 314 B | 326,3 B | 343 B |
+
+La cabecera v3 de la simulación añade 192 bytes por viaje. A una muestra por segundo, el
+promedio equivale a unos 1,17 MB por hora. El tamaño en el ESP32 depende de las lecturas válidas
+de cada ciclo, los DTC y los metadatos de sesión.
 
 ## Calidad de lectura y DTC
 

@@ -10,6 +10,9 @@ bool hal_storage_init(void);
 // Un fallo al abrir, escribir o cerrar suspende el registro hasta reiniciar.
 bool hal_storage_append_line(const char *json_line);
 
+// Crea el archivo con la sesión o añade una muestra al archivo del mismo viaje.
+bool hal_storage_write_trip_line(const char *trip_id, bool session, const char *json_line);
+
 // Indica si la tarjeta se montó correctamente y el registro sigue habilitado.
 bool hal_storage_is_ready(void);
 

@@ -14,7 +14,7 @@
 #include "obd_pids.h"
 #include "power_monitor.h"
 #include "protocol_memory.h"
-#include "telemetry.h"
+#include "telemetry_v3.h"
 #include "vehicle_adapter.h"
 
 #include <stdbool.h>
@@ -41,6 +41,15 @@ typedef struct {
 } obd_client_config_t;
 
 typedef struct {
+    const char *device_id;
+    const char *firmware;
+    uint64_t boot_id;
+    void (*emit)(void *context, const char *trip_id, bool session, const char *json);
+    char *buffer;
+    size_t size; // al menos TELEMETRY_V3_JSON_MAX
+} obd_client_v3_t;
+
+typedef struct {
     obd_client_config_t config;
     obd_client_io_t io;
     obd_clock_t clock;
@@ -64,6 +73,11 @@ typedef struct {
     telemetry_sample_t last_sample; // la última emitida (para la pantalla y las alertas)
     gnss_fix_t last_fix; // posición incluida en la última muestra
     uint32_t connected_at_ms;
+    const obd_client_v3_t *v3;
+    uint64_t uptime_ms;
+    uint32_t uptime_clock;
+    uint32_t trip_number;
+    char trip_id[TELEMETRY_TRIP_ID_MAX + 1]; // vacío hasta emitir la cabecera
     char line[512]; // fuera de la pila: en el ESP8266 el lazo tiene 4 KB
 } obd_client_t;
 
@@ -71,6 +85,10 @@ typedef struct {
 bool obd_client_init(obd_client_t *client, const obd_client_config_t *config,
                      vehicle_adapter_t adapter, obd_clock_t clock, obd_client_io_t io,
                      const protocol_memory_t *memory);
+
+// Opcional, después de init y antes del primer step. La configuración y su búfer
+// deben vivir hasta que deje de usarse el cliente.
+bool obd_client_enable_v3(obd_client_t *client, const obd_client_v3_t *config);
 
 // Un ciclo. Devuelve los ms que conviene esperar antes del siguiente. *emitted (opcional)
 // indica si salió una línea de telemetría.

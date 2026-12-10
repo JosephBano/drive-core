@@ -1,5 +1,6 @@
 #include "obd_client.h"
 
+#include <inttypes.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
@@ -100,6 +101,24 @@ bool obd_client_init(obd_client_t *client, const obd_client_config_t *config,
     return true;
 }
 
+bool obd_client_enable_v3(obd_client_t *client, const obd_client_v3_t *config)
+{
+    if (!client || !config || !client->clock.now_ms || client->v3 || client->sequence ||
+        !config->emit || !config->buffer || config->size < TELEMETRY_V3_JSON_MAX) {
+        return false;
+    }
+    const telemetry_session_t session = {
+        .trip_id = "t", .device_id = config->device_id, .firmware = config->firmware,
+    };
+    if (telemetry_format_session_json(&session, NULL, 0) < 0) {
+        return false;
+    }
+    client->v3 = config;
+    client->uptime_clock = now_ms(client);
+    client->uptime_ms = client->uptime_clock;
+    return true;
+}
+
 static void log_adapter_name(obd_client_t *client)
 {
     const vehicle_adapter_t *adapter = &client->adapter;
@@ -139,7 +158,7 @@ static void log_pids(const obd_client_t *client)
     }
 }
 
-// Los PID que se turnan, una vez por conexión: todavía no salen en la telemetría (v3).
+// Los PID que se turnan, una vez por conexión.
 static void log_rotation(obd_client_t *client)
 {
     if (client->logged_rotation || client->rotation.cycles == 0) {
@@ -224,10 +243,58 @@ static bool discover_pids(obd_client_t *client)
     return !adapter_lost(client);
 }
 
-// Identificación, DTC y la línea de telemetría tras una muestra correcta. Devuelve true si
-// salió la línea.
+static bool start_trip(obd_client_t *client)
+{
+    const obd_client_v3_t *v3 = client->v3;
+    char trip_id[sizeof client->trip_id];
+    snprintf(trip_id, sizeof trip_id, "t%016" PRIx64 "-%08" PRIx32,
+             v3->boot_id, client->trip_number);
+    const telemetry_session_t session = {
+        .trip_id = trip_id,
+        .device_id = v3->device_id,
+        .firmware = v3->firmware,
+        .vin = client->identity.vin,
+        .protocol = client->identity.protocol,
+        .supported_pids = client->pids.known ? &client->pids.all : NULL,
+    };
+    const int written = telemetry_format_session_json(&session, v3->buffer, v3->size);
+    if (written < 0 || (size_t)written >= v3->size) {
+        logf_line(client, "No se pudo serializar session-v1.");
+        return false;
+    }
+    strcpy(client->trip_id, trip_id);
+    ++client->trip_number;
+    v3->emit(client->io.context, client->trip_id, true, v3->buffer);
+    return true;
+}
+
+static bool emit_v3_sample(obd_client_t *client, const telemetry_sample_t *sample,
+                           const telemetry_values_t *values)
+{
+    const obd_client_v3_t *v3 = client->v3;
+    const uint64_t uptime = client->uptime_ms + (uint32_t)(now_ms(client) - client->uptime_clock);
+    const bool first = client->trip_id[0] == '\0';
+    int written = telemetry_format_json_v3(sample, values, client->adapter.simulated, uptime,
+                                          &client->last_fix, &client->dtc,
+                                          first ? NULL : v3->buffer, first ? 0 : v3->size);
+    if (written < 0 || (size_t)written >= v3->size) {
+        logf_line(client, "No se pudo serializar telemetry-v3.");
+        return false;
+    }
+    if (first) {
+        if (!start_trip(client)) {
+            return false;
+        }
+        telemetry_format_json_v3(sample, values, client->adapter.simulated, uptime,
+                                 &client->last_fix, &client->dtc, v3->buffer, v3->size);
+    }
+    v3->emit(client->io.context, client->trip_id, false, v3->buffer);
+    return true;
+}
+
+// Identificación, DTC y la línea de telemetría tras recibir lecturas.
 static bool publish_sample(obd_client_t *client, telemetry_sample_t *sample,
-                           const power_input_t *input)
+                           const power_input_t *input, const telemetry_values_t *values)
 {
     sample->has_battery_v = input->has_voltage;
     sample->battery_v = input->has_voltage ? input->voltage_v : 0.0;
@@ -261,8 +328,7 @@ static bool publish_sample(obd_client_t *client, telemetry_sample_t *sample,
 
     log_rotation(client);
 
-    // contracts/telemetry-v2.schema.json con el serializador del firmware.
-    if (sample->partial) {
+    if (!client->v3 && sample->partial) {
         if (!client->warned_partial) {
             logf_line(client, "Aviso: el vehículo no informa velocidad o temperatura; "
                               "sin telemetría v2.");
@@ -270,14 +336,21 @@ static bool publish_sample(obd_client_t *client, telemetry_sample_t *sample,
         }
         return false;
     }
-    const char *source = adapter->simulated ? "simulated" : "obd2";
     if (adapter->simulated) {
         client->last_fix = gnss_simulate_fix(sample->sequence);
     }
-    int written = telemetry_format_json_v2(sample, source, &client->last_fix,
-                                           client->dtc.stored.codes[0], client->dtc.stored.count,
-                                           client->line, sizeof client->line);
-    if (written > 0 && (size_t)written < sizeof client->line) {
+    if (client->v3) {
+        if (!emit_v3_sample(client, sample, values)) {
+            return false;
+        }
+    } else {
+        const char *source = adapter->simulated ? "simulated" : "obd2";
+        const int written = telemetry_format_json_v2(sample, source, &client->last_fix,
+                                                     client->dtc.stored.codes[0], client->dtc.stored.count,
+                                                     client->line, sizeof client->line);
+        if (written <= 0 || (size_t)written >= sizeof client->line) {
+            return false;
+        }
         client->io.emit(client->io.context, client->line);
     }
     client->last_sample = *sample;
@@ -322,6 +395,8 @@ static bool sample_vehicle(obd_client_t *client, power_action_t action, uint32_t
     }
 
     telemetry_sample_t sample;
+    telemetry_values_t values;
+    telemetry_values_t *fresh = client->v3 && action == POWER_ACTION_SAMPLE ? &values : NULL;
     bool ok;
     if (action == POWER_ACTION_PROBE_OBD) {
         // Reposo sin voltaje: una sola solicitud (RPM), muy espaciada.
@@ -332,8 +407,8 @@ static bool sample_vehicle(obd_client_t *client, power_action_t action, uint32_t
              obd_decode(0x0C, response, length, &sample.rpm);
     } else {
         ok = discover_pids(client) &&
-             telemetry_collect_rotating(&client->transport, &client->pids, &client->rotation,
-                                        client->sequence, &sample);
+             telemetry_collect_cycle(&client->transport, &client->pids, &client->rotation,
+                                     client->sequence, &sample, fresh);
         if (ok && !client->pids_settled) {
             // Responde, pero no a las máscaras: se pide todo.
             client->pids_settled = true;
@@ -362,8 +437,12 @@ static bool sample_vehicle(obd_client_t *client, power_action_t action, uint32_t
         clear_connection(client);
     }
     input.obd_tried = true;
-    input.obd_ok = ok;
-    input.rpm = ok ? sample.rpm : 0.0;
+    input.obd_ok = ok && (!fresh || fresh->present[OBD_PARAM_ENGINE_RPM]);
+    input.rpm = input.obd_ok ? sample.rpm : 0.0;
+    if (ok && fresh && fresh->present[OBD_PARAM_VEHICLE_SPEED]) {
+        input.has_speed = true;
+        input.speed_kmh = sample.speed_kmh;
+    }
     // El voltaje ayuda a detectar el apagado, aunque el OBD no responda.
     read_voltage(adapter, &input);
     power_monitor_update(&client->power, &input, now_ms(client));
@@ -377,7 +456,7 @@ static bool sample_vehicle(obd_client_t *client, power_action_t action, uint32_t
     if (action != POWER_ACTION_SAMPLE) {
         return false;
     }
-    return publish_sample(client, &sample, &input);
+    return publish_sample(client, &sample, &input, fresh);
 }
 
 uint32_t obd_client_step(obd_client_t *client, bool *emitted)
@@ -389,6 +468,10 @@ uint32_t obd_client_step(obd_client_t *client, bool *emitted)
         return OBD_CLIENT_IDLE_MS;
     }
     uint32_t start = now_ms(client);
+    if (client->v3) {
+        client->uptime_ms += (uint32_t)(start - client->uptime_clock);
+        client->uptime_clock = start;
+    }
     power_action_t action = power_monitor_next(&client->power, start);
     bool sent = false;
 
@@ -415,6 +498,12 @@ uint32_t obd_client_step(obd_client_t *client, bool *emitted)
                   power_state_name(client->power.state));
         if (client->power.state == POWER_SLEEP) {
             suspend_adapter(client);
+            if (client->v3) {
+                client->trip_id[0] = '\0';
+                client->sequence = 0;
+                dtc_monitor_init(&client->dtc, client->config.dtc_interval_ms,
+                                 OBD_CLIENT_DTC_RETRY_MS);
+            }
             if (client->adapter.read_voltage) {
                 logf_line(client, "Reposo: sondeo de voltaje cada %u ms.",
                           (unsigned)client->power.config.voltage_probe_ms);
