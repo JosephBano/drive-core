@@ -63,29 +63,44 @@ obd_status_t obd_request_pid(const obd_transport_t *transport, uint8_t pid, uint
     return status;
 }
 
-bool obd_decode(uint8_t pid, const uint8_t *response, size_t length, double *value)
+bool obd_decode_param(obd_param_t param, const uint8_t *response, size_t length, double *value)
 {
-    if (!response || !value || length < 3 ||
-        response[0] != CURRENT_DATA_RESPONSE || response[1] != pid) {
+    if (!response || !value || (unsigned)param >= OBD_PARAM_COUNT) {
+        return false;
+    }
+    const obd_param_def_t *def = &OBD_PARAMS[param];
+    if (length < 2u + def->start + def->bytes ||
+        response[0] != (uint8_t)(def->service + POSITIVE_RESPONSE_OFFSET) ||
+        response[1] != def->pid) {
         return false;
     }
 
-    switch (pid) {
-    case RPM:
-        if (length < 4) {
-            return false;
-        }
-        *value = (256u * response[2] + response[3]) / 4.0;
-        return true;
-    case SPEED:
-        *value = response[2];
-        return true;
-    case COOLANT:
-        *value = (int)response[2] - 40;
-        return true;
-    default:
-        return false;
+    const uint8_t *data = response + 2 + def->start;
+    uint32_t bytes = 0;
+    for (size_t i = 0; i < def->bytes; ++i) {
+        bytes = bytes << 8 | data[i];
     }
+    const int64_t range = (int64_t)1 << def->width;
+    int64_t raw = (int64_t)(bytes >> def->shift) & (range - 1);
+    if (def->is_signed && raw >= range / 2) {
+        raw -= range;
+    }
+    *value = (double)raw * def->scale + def->offset;
+    return true;
+}
+
+bool obd_decode(uint8_t pid, const uint8_t *response, size_t length, double *value)
+{
+    obd_param_t found = OBD_PARAM_COUNT;
+    for (unsigned i = 0; i < OBD_PARAM_COUNT; ++i) {
+        if (OBD_PARAMS[i].service == MODE_CURRENT_DATA && OBD_PARAMS[i].pid == pid) {
+            if (found != OBD_PARAM_COUNT) {
+                return false;
+            }
+            found = (obd_param_t)i;
+        }
+    }
+    return obd_decode_param(found, response, length, value);
 }
 
 size_t obd_simulate(unsigned step, const uint8_t request[2], uint8_t response[4])

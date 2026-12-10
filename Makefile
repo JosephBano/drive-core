@@ -45,7 +45,7 @@ live-rfcomm:
 	@$(BIN)/elm327_rfcomm --mac "$(MAC)" --samples "$(SAMPLES)" --protocol-file "$(PROTOCOL_FILE)"
 
 # Sketches Arduino: los componentes y el HAL se copian a una sola carpeta, así que los
-# nombres de archivo no se repiten entre componentes.
+# nombres de archivo no se repiten entre componentes. La tabla de vehicle-db/ se genera ahí.
 TARGETS := firmware/targets
 CORE := $(wildcard firmware/components/*/include/*.h firmware/components/*/src/*.c)
 
@@ -56,6 +56,7 @@ wokwi-sketch:
 	@mkdir -p $(WOKWI)
 	cp -u $(CORE) $(wildcard $(TARGETS)/arduino/*) firmware/diagram.json $(TARGETS)/wokwi/libraries.txt $(WOKWI)
 	cp -u $(TARGETS)/wokwi/wokwi-sketch.ino.inc $(WOKWI)/drivecore.ino
+	$(PYTHON) tools/gen_params.py $(WOKWI)
 
 # Puente de banco (solo pruebas; el destino definitivo es el ESP32): obd_client en una placa
 # Arduino que llega al ELM327 a través de la PC. make bridge-upload BRIDGE_FQBN=... PORT=...
@@ -66,6 +67,7 @@ bridge-sketch:
 	@mkdir -p $(BRIDGE)
 	cp -u $(CORE) $(wildcard $(TARGETS)/arduino/hal_oled.* $(TARGETS)/arduino/hal_audio.*) $(BRIDGE)
 	cp -u $(TARGETS)/bench/bench-bridge.ino.inc $(BRIDGE)/bridge.ino
+	$(PYTHON) tools/gen_params.py $(BRIDGE)
 
 # Una carpeta de compilación por placa: si no, arduino-cli comparte la caché del sketch y
 # puede cargar en un ESP8266 la imagen compilada antes para un ESP32.

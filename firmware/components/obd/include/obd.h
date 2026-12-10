@@ -5,6 +5,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "obd_params.h" // generado desde vehicle-db/ (tools/gen_params.py)
+
 // Bytes de datos que admite una solicitud, además del servicio (trama única).
 #define OBD_MAX_REQUEST_DATA 6
 
@@ -39,8 +41,12 @@ obd_status_t obd_request(const obd_transport_t *transport, uint8_t service, cons
 obd_status_t obd_request_pid(const obd_transport_t *transport, uint8_t pid, uint8_t *response,
                              size_t capacity, size_t *length);
 
-// Payloads de aplicación OBD-II, después de retirar la envoltura de transporte.
+// Decodifican una respuesta OBD-II, ya sin la envoltura de transporte, según la tabla de
+// vehicle-db/. Devuelven false, sin tocar *value, si no corresponde o le faltan bytes.
+bool obd_decode_param(obd_param_t param, const uint8_t *response, size_t length, double *value);
+// Servicio 01 por PID. También false si el PID lleva varios parámetros: usar obd_decode_param.
 bool obd_decode(uint8_t pid, const uint8_t *response, size_t length, double *value);
+
 size_t obd_simulate(unsigned step, const uint8_t request[2], uint8_t response[4]);
 
 // Transporte simulado; el contexto apunta al paso de simulación (unsigned).

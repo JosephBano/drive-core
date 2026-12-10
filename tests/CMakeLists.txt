@@ -23,6 +23,7 @@ function(idf_component_register)
     list(TRANSFORM ARG_SRC_DIRS APPEND "/*.c")
     file(GLOB sources CONFIGURE_DEPENDS ${ARG_SRC_DIRS})
     add_library(${name} STATIC ${sources})
+    set(COMPONENT_LIB ${name} PARENT_SCOPE) # como ESP-IDF
     target_include_directories(${name} PUBLIC ${ARG_INCLUDE_DIRS})
     foreach(dependency ${ARG_REQUIRES})
         # Solo se puede depender de los anteriores en COMPONENTS: no hay ciclos.

@@ -2,7 +2,7 @@
 
 Catálogo de parámetros de DriveCore: qué se puede leer de un vehículo, cómo pedirlo y cómo
 decodificarlo, descrito con datos versionados en lugar de código (principio 2 de
-`docs/vision.md`). En M1.2 la tabla C del firmware se generará a partir de estos archivos.
+`docs/vision.md`). La tabla C del firmware se genera a partir de `standards/`.
 
 ```
 vehicle-db/
@@ -56,9 +56,9 @@ Una señal de difusión lleva `can_id`, `start_bit`, `length`, `byte_order` (`li
 
 Cada definición trae al menos un ejemplo (`data` en hex, sin el eco del servicio ni del
 identificador; `response` en texto para el adaptador; `frame` para difusión) con el valor
-esperado. El validador los decodifica y los compara. Sirven de documentación y, en M1.2, de
-prueba del código generado. Para los PID de J1979 se comprueba además que el decodificador
-actual del firmware (`obd_decode`) da lo mismo.
+esperado. El validador los decodifica y los compara. Sirven de documentación y de prueba del
+código generado: `make test-contracts` compila el decodificador del firmware con la tabla de
+`standards/` y comprueba que da lo mismo en todos los ejemplos.
 
 ## Servicios permitidos
 
@@ -80,5 +80,19 @@ escritura.
    python3 tools/vehicle_db.py check            # todo el catálogo
    make test-contracts                          # también corre en CI
    ```
+
+No hace falta escribir C: al agregar o editar un JSON de `standards/`, la siguiente compilación
+regenera la tabla.
+
+## Cómo llega al firmware
+
+El ESP32 no interpreta JSON. `tools/gen_params.py` convierte `standards/*.json` en `obd_params.h`
+(un valor de `obd_param_t` por parámetro: `engine.rpm` es `OBD_PARAM_ENGINE_RPM`; en un `bitfield`,
+uno por campo) y `obd_params.c` (la tabla constante). Se generan en la carpeta de compilación y no
+se versionan. Lo ejecutan ESP-IDF, `make test` y los sketches de Arduino.
+
+`obd_decode_param()` decodifica por `obd_param_t` y `obd_decode()` por PID del servicio 01. Solo se
+generan por ahora las consultas `j1979`; lo demás en `standards/` es un error, para que ningún
+parámetro falte sin aviso. `adapters/` no entra en la tabla.
 
 Nunca incluyas un VIN ni datos de un vehículo concreto que identifiquen a su dueño.
