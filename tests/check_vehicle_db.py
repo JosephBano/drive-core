@@ -294,14 +294,14 @@ def check_firmware_decoder():
         if definition["service"] == "01" and definition["decode"] == "linear":
             for example in definition["examples"]:
                 cases.append((definition["id"], definition["pid"], example["data"], example["value"]))
-    core = ROOT / "firmware" / "main"
+    core = ROOT / "firmware" / "components" / "obd"
     with tempfile.TemporaryDirectory() as tmp:
         source = Path(tmp) / "harness.c"
         binary = Path(tmp) / "harness"
         source.write_text(HARNESS, encoding="utf-8")
         compiler = os.environ.get("CC", "cc")
-        subprocess.run([compiler, "-std=c11", "-DDRIVECORE_OBD_POLICY_SILENT", f"-I{core}", str(source),
-                        str(core / "obd.c"), str(core / "obd_policy.c"), "-lm", "-o", str(binary)],
+        subprocess.run([compiler, "-std=c11", "-DDRIVECORE_OBD_POLICY_SILENT", f"-I{core / 'include'}", str(source),
+                        str(core / "src" / "obd.c"), str(core / "src" / "obd_policy.c"), "-lm", "-o", str(binary)],
                        check=True)
         args = [str(binary)]
         for _, pid, data, _ in cases:
