@@ -92,24 +92,24 @@ size_t gnss_simulate_rmc(unsigned step, char *buffer, size_t size)
     unsigned min = (step / 60) % 60;
     unsigned hour = (12 + step / 3600) % 24;
 
-    char body[112];
-    int body_len = snprintf(body, sizeof body,
-                            "GNRMC,%02u%02u%02u.00,A,00%07.4f,S,078%07.4f,W,%.2f,090.0,301126,,,A",
-                            hour, min, sec, lat_min, lon_min, speed_knots);
-    if (body_len <= 0 || (size_t)body_len >= sizeof body) {
+    const int body_end = snprintf(
+        buffer, size, "$GNRMC,%02u%02u%02u.00,A,00%07.4f,S,078%07.4f,W,%.2f,090.0,301126,,,A",
+        hour, min, sec, lat_min, lon_min, speed_knots);
+    if (body_end <= 0 || (size_t)body_end >= size) {
         return 0;
     }
 
-    unsigned char checksum = 0;
-    for (int i = 0; i < body_len; ++i) {
-        checksum ^= (unsigned char)body[i];
+    unsigned checksum = 0;
+    for (int i = 1; i < body_end; ++i) {
+        checksum ^= (unsigned char)buffer[i];
     }
 
-    int written = snprintf(buffer, size, "$%s*%02X", body, checksum);
-    if (written <= 0 || (size_t)written >= size) {
+    const size_t remaining = size - (size_t)body_end;
+    const int suffix_len = snprintf(buffer + body_end, remaining, "*%02X", checksum);
+    if (suffix_len <= 0 || (size_t)suffix_len >= remaining) {
         return 0;
     }
-    return (size_t)written;
+    return (size_t)body_end + (size_t)suffix_len;
 }
 
 bool gnss_parse_rmc(const char *sentence, gnss_fix_t *fix)
