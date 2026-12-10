@@ -32,6 +32,8 @@ HEADER = """\
 #include <stdbool.h>
 #include <stdint.h>
 
+#define OBD_CATALOG_VERSION UINT32_C(@CATALOG_VERSION@)
+
 // Un valor por parámetro; en los de bits, uno por campo (parámetro_campo).
 typedef enum {
 @ENUM@
@@ -153,8 +155,12 @@ def generate(paths):
             raise ValueError(f"{path}: {error}") from None
     if not table:
         raise ValueError("sin parámetros que generar")
-    return (HEADER.replace("@ENUM@", "\n".join(f"    {name}," for name in table)),
-            SOURCE.replace("@ROWS@", "\n".join(table.values())))
+    revision = (ROOT / "vehicle-db" / "CATALOG_VERSION").read_text(encoding="utf-8").strip()
+    if not re.fullmatch(r"[1-9][0-9]{0,9}", revision) or int(revision) > 0xFFFFFFFF:
+        raise ValueError("CATALOG_VERSION debe ser un entero positivo de 32 bits")
+    header = HEADER.replace("@CATALOG_VERSION@", revision)
+    header = header.replace("@ENUM@", "\n".join(f"    {name}," for name in table))
+    return header, SOURCE.replace("@ROWS@", "\n".join(table.values()))
 
 
 def main(argv):

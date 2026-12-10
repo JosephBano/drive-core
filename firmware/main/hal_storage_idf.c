@@ -1,4 +1,5 @@
 #include "hal_storage.h"
+#include "telemetry_v3.h"
 
 #include "driver/sdspi_host.h"
 #include "driver/spi_common.h"
@@ -6,7 +7,10 @@
 #include "esp_vfs_fat.h"
 #include "sdmmc_cmd.h"
 
+#include <fcntl.h>
 #include <stdio.h>
+#include <string.h>
+#include <unistd.h>
 
 #define SD_CS_GPIO 5
 #define SD_SCK_GPIO 18
@@ -57,22 +61,40 @@ bool hal_storage_init(void)
     return true;
 }
 
-bool hal_storage_append_line(const char *json_line)
+static bool write_line(const char *path, int flags, bool append, const char *json_line)
 {
     if (!sd_ready || !json_line) {
         return false;
     }
-    FILE *file = fopen(SD_LOG_PATH, "a");
+    int fd = open(path, O_WRONLY | flags, 0600);
     bool ok = false;
-    if (file) {
-        bool written = fprintf(file, "%s\n", json_line) > 0;
-        ok = fclose(file) == 0 && written;
+    if (fd >= 0) {
+        const size_t length = strlen(json_line);
+        bool written = (!append || lseek(fd, 0, SEEK_END) >= 0) &&
+                       write(fd, json_line, length) == (ssize_t)length && write(fd, "\n", 1) == 1;
+        ok = close(fd) == 0 && written;
     }
     if (!ok) {
         sd_ready = false;
-        ESP_LOGW(TAG, "Falló la escritura en %s. Registro suspendido hasta reiniciar.", SD_LOG_PATH);
+        ESP_LOGW(TAG, "Falló la escritura en %s. Registro suspendido hasta reiniciar.", path);
     }
     return ok;
+}
+
+bool hal_storage_append_line(const char *json_line)
+{
+    return write_line(SD_LOG_PATH, O_CREAT, true, json_line);
+}
+
+bool hal_storage_write_trip_line(const char *trip_id, bool session, const char *json_line)
+{
+    if (!telemetry_trip_id_valid(trip_id)) {
+        return false;
+    }
+    char path[sizeof SD_MOUNT_POINT + TELEMETRY_TRIP_ID_MAX + sizeof ".jsonl"];
+    snprintf(path, sizeof path, SD_MOUNT_POINT "/%s.jsonl", trip_id);
+    // En FATFS, O_APPEND crearía el archivo si falta. Solo la sesión puede crearlo.
+    return write_line(path, session ? O_CREAT | O_EXCL : 0, !session, json_line);
 }
 
 bool hal_storage_is_ready(void)

@@ -184,13 +184,15 @@ jobs:
 
           build/host/simulate > build/host/contract-telemetry.jsonl
           build/host/simulate --v2 > build/host/contract-telemetry-v2.jsonl
+          build/host/simulate --v3 > build/host/contract-telemetry-v3.jsonl
           build/host/simulate_status > build/host/contract-sync-status.jsonl
           coverage run --parallel-mode --source=tools tools/vehicle_db.py check
           coverage run --parallel-mode --source=tools tests/check_vehicle_db.py
           coverage run --parallel-mode --source=tools tests/check_contracts.py \
             build/host/contract-telemetry.jsonl \
             build/host/contract-telemetry-v2.jsonl \
-            build/host/contract-sync-status.jsonl
+            build/host/contract-sync-status.jsonl \
+            build/host/contract-telemetry-v3.jsonl
           coverage run --parallel-mode --source=tools -m unittest discover -s tests -p "test_*.py"
           coverage combine
           coverage xml -o build/coverage/python-coverage.xml

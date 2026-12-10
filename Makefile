@@ -20,9 +20,11 @@ test: host
 test-contracts: host
 	$(BIN)/simulate > $(BIN)/contract-telemetry.jsonl
 	$(BIN)/simulate --v2 > $(BIN)/contract-telemetry-v2.jsonl
+	$(BIN)/simulate --v3 > $(BIN)/contract-telemetry-v3.jsonl
 	$(BIN)/simulate_status > $(BIN)/contract-sync-status.jsonl
 	$(PYTHON) tests/check_contracts.py $(BIN)/contract-telemetry.jsonl \
-		$(BIN)/contract-telemetry-v2.jsonl $(BIN)/contract-sync-status.jsonl
+		$(BIN)/contract-telemetry-v2.jsonl $(BIN)/contract-sync-status.jsonl \
+		$(BIN)/contract-telemetry-v3.jsonl
 	$(PYTHON) tests/test_contracts_v3.py
 	$(PYTHON) tools/vehicle_db.py check
 	$(PYTHON) tests/check_vehicle_db.py
@@ -30,12 +32,11 @@ test-contracts: host
 test-mobile:
 	node --test mobile/tests/syncClient.test.mjs
 
-# make simulate TELEMETRY_VERSION=2 emite telemetry-v2. La compilación va a stderr: la
-# salida es solo telemetría.
+# La compilación va a stderr. stdout queda reservado para el JSONL de la versión elegida.
 TELEMETRY_VERSION ?= 1
 simulate:
 	@$(MAKE) --no-print-directory host >&2
-	@$(BIN)/simulate $(if $(filter 2,$(TELEMETRY_VERSION)),--v2)
+	@$(BIN)/simulate --v$(TELEMETRY_VERSION)
 
 MAC ?=
 SAMPLES ?= 10

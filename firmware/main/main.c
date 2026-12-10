@@ -12,7 +12,10 @@
 
 #include "driver/gpio.h"
 #include "driver/uart.h"
+#include "esp_app_desc.h"
 #include "esp_log.h"
+#include "esp_mac.h"
+#include "esp_random.h"
 #include "esp_system.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
@@ -29,10 +32,12 @@
 #define SIM_DTC_INTERVAL_MS 5000
 #define SIM_ENGINE_GPIO GPIO_NUM_27
 #define CONSOLE_UART UART_NUM_0
+#define CONSOLE_HELP "MAC AA:BB:CC:DD:EE:FF | SIM | BT_SLEEP on|off | TELEMETRY 2|3 | STATUS"
 
 static const char *TAG = "drivecore";
 
 static device_config_t dev_cfg;
+static unsigned active_telemetry_version = DEVICE_TELEMETRY_V2;
 static elm327_stream_t spp_stream;
 static elm327_adapter_t elm_adapter;
 static obd_client_t obd_client;
@@ -40,6 +45,8 @@ static simulated_vehicle_t sim_vehicle;
 static hal_display_status_t oled_status;
 static char console_buf[128];
 static size_t console_len = 0;
+static char v3_line[TELEMETRY_V3_JSON_MAX];
+static char device_id[sizeof "drivecore-000000000000"];
 
 static uint32_t clock_now_ms(void *ctx)
 {
@@ -93,17 +100,27 @@ static void client_emit(void *ctx, const char *json)
     oled_status.sd_ready = hal_storage_append_line(json);
 }
 
+static void client_emit_trip(void *ctx, const char *trip_id, bool session, const char *json)
+{
+    (void)ctx;
+    puts(json);
+    oled_status.sd_ready = hal_storage_write_trip_line(trip_id, session, json);
+}
+
 static void print_status(void)
 {
     char mac_text[18] = "ninguna (SIM)";
     if (dev_cfg.has_mac) {
         device_config_format_mac(dev_cfg.mac, mac_text);
     }
-    printf("STATUS: mode=%s mac=%s bt=%s bt_sleep=%s power=%s oled=%s sd=%s mute=%s heap=%lu\n",
+    printf("STATUS: mode=%s mac=%s bt=%s bt_sleep=%s telemetry=v%u telemetry_config=v%u "
+           "power=%s oled=%s sd=%s mute=%s heap=%lu\n",
            oled_status.simulated ? "SIM" : "BT_SPP",
            mac_text,
            bt_spp_stream_is_connected() ? "connected" : "disconnected",
            dev_cfg.bt_sleep ? "on" : "off",
+           active_telemetry_version,
+           (unsigned)dev_cfg.telemetry_version,
            power_ctrl_is_sleeping() ? "SLEEP" : "ACTIVE",
            hal_display_is_ready() ? "ok" : "missing",
            hal_storage_is_ready() ? "ok" : "missing",
@@ -143,10 +160,27 @@ static void handle_console_line(const char *raw)
         dev_cfg.bt_sleep = false;
         device_config_save_bt_sleep(false);
         puts("OK: BT_SLEEP=off (mantiene BT SPP en reposo con OLED OFF y DFS).");
+    } else if (strncmp(raw, "TELEMETRY ", 10) == 0 || strncmp(raw, "telemetry ", 10) == 0) {
+        const char *value = raw + 10;
+        if (strcmp(value, "2") != 0 && strcmp(value, "3") != 0) {
+            puts("Formato esperado: TELEMETRY 2|3");
+            return;
+        }
+        const uint8_t version = (uint8_t)(value[0] - '0');
+        if (version == dev_cfg.telemetry_version) {
+            printf("OK: telemetría v%u configurada, v%u activa.\n",
+                   (unsigned)version, active_telemetry_version);
+        } else if (device_config_save_telemetry_version(version)) {
+            printf("OK: telemetría v%u guardada en NVS. Reiniciando.\n", (unsigned)version);
+            vTaskDelay(pdMS_TO_TICKS(200));
+            esp_restart();
+        } else {
+            puts("ERROR: no se pudo guardar la versión en NVS.");
+        }
     } else if (strcmp(raw, "STATUS") == 0 || strcmp(raw, "status") == 0) {
         print_status();
     } else if (strcmp(raw, "HELP") == 0 || strcmp(raw, "help") == 0) {
-        puts("Comandos: MAC AA:BB:CC:DD:EE:FF | SIM | BT_SLEEP on|off | STATUS");
+        puts("Comandos: " CONSOLE_HELP);
     }
 }
 
@@ -182,6 +216,35 @@ static vehicle_adapter_t init_adapter(void)
     return simulated_vehicle_adapter(&sim_vehicle);
 }
 
+static bool try_enable_v3(obd_client_v3_t *v3)
+{
+    uint8_t mac[6];
+    if (esp_efuse_mac_get_default(mac) != ESP_OK) {
+        ESP_LOGE(TAG, "No se pudo obtener el identificador del dispositivo.");
+        return false;
+    }
+    uint32_t boot_number;
+    if (!device_config_reserve_telemetry_boot(&boot_number)) {
+        ESP_LOGE(TAG, "No se pudo reservar el número de arranque para v3 en NVS.");
+        return false;
+    }
+    snprintf(device_id, sizeof device_id, "drivecore-%02x%02x%02x%02x%02x%02x",
+             mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
+    *v3 = (obd_client_v3_t){
+        .device_id = device_id,
+        .firmware = esp_app_get_description()->version,
+        .boot_id = ((uint64_t)boot_number << 32) | esp_random(),
+        .emit = client_emit_trip,
+        .buffer = v3_line,
+        .size = sizeof v3_line,
+    };
+    if (!obd_client_enable_v3(&obd_client, v3)) {
+        ESP_LOGE(TAG, "No se pudo activar telemetría v3.");
+        return false;
+    }
+    return true;
+}
+
 static void run_client(vehicle_adapter_t adapter)
 {
     const obd_client_config_t cfg = {
@@ -194,6 +257,16 @@ static void run_client(vehicle_adapter_t adapter)
         ESP_LOGE(TAG, "obd_client_init falló.");
         return;
     }
+
+    obd_client_v3_t v3;
+    if (dev_cfg.telemetry_version == DEVICE_TELEMETRY_V3) {
+        if (try_enable_v3(&v3)) {
+            active_telemetry_version = DEVICE_TELEMETRY_V3;
+        } else {
+            ESP_LOGW(TAG, "La captura y la consola continuarán con telemetría v2.");
+        }
+    }
+    print_status();
 
     for (;;) {
         poll_console();
@@ -263,8 +336,7 @@ void app_main(void)
 
     ESP_LOGI(TAG, "DriveCore ESP-IDF iniciado (RAM libre: %lu bytes)",
              (unsigned long)esp_get_free_heap_size());
-    print_status();
-    puts("Comandos por consola: MAC AA:BB:CC:DD:EE:FF | SIM | BT_SLEEP on|off | STATUS");
+    puts("Comandos por consola: " CONSOLE_HELP);
 
     run_client(adapter);
 }

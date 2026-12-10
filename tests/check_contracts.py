@@ -71,7 +71,7 @@ def validate_trip(path, sessions, samples, ids):
         raise SystemExit(f"{path}: falta una muestra")
 
 
-def validate_v3_trips():
+def validate_v3_trips(simulated):
     sessions = load_validator("session-v1")
     samples = load_validator("telemetry-v3")
     ids = catalog_param_ids()
@@ -81,6 +81,25 @@ def validate_v3_trips():
         raise SystemExit(f"Faltan viajes de prueba: {sorted(missing)}")
     for path in paths:
         validate_trip(path, sessions, samples, ids)
+    validate_trip(simulated, sessions, samples, ids)
+    session, *records = (record for _, record in jsonl_records(simulated))
+    revision = int((ROOT / "vehicle-db/CATALOG_VERSION").read_text(encoding="utf-8"))
+    if session["catalog_version"] != revision:
+        raise SystemExit(f"{simulated}: revisión de catálogo incorrecta")
+    if [record["sequence"] for record in records] != list(range(20)):
+        raise SystemExit(f"{simulated}: se esperaban las 20 muestras en orden")
+    times = [record["uptime_ms"] for record in records]
+    if any(before >= after for before, after in zip(times, times[1:], strict=False)):
+        raise SystemExit(f"{simulated}: uptime_ms no es creciente")
+    expected_params = {"engine.rpm", "vehicle.speed", "engine.coolant_temp", "vehicle.battery_voltage"}
+    for record in records:
+        params = record["params"]
+        if params.keys() != expected_params or any(value["src"] != "sim" for value in params.values()):
+            raise SystemExit(f"{simulated}: parámetros simulados inesperados en {record['sequence']}")
+    _, *lines = simulated.read_bytes().splitlines(keepends=True)
+    sizes = [len(line) for line in lines]
+    print(f"Simulador v3: {sum(sizes) / len(sizes):.1f} bytes por muestra de media "
+          f"(mínimo {min(sizes)}, máximo {max(sizes)}, incluido LF)")
 
 
 def validate_sqlite():
@@ -124,6 +143,7 @@ def main():
     parser.add_argument("telemetry_v1", type=Path)
     parser.add_argument("telemetry_v2", type=Path)
     parser.add_argument("sync_status_v1", type=Path)
+    parser.add_argument("telemetry_v3", type=Path)
     args = parser.parse_args()
 
     validate_jsonl("telemetry-v1", args.telemetry_v1)
@@ -131,7 +151,7 @@ def main():
     validate_jsonl("telemetry-v2", args.telemetry_v2)
     validate_jsonl("telemetry-v2", ROOT / "tests/fixtures/telemetry-v2.jsonl")
     validate_jsonl("sync-status-v1", args.sync_status_v1)
-    validate_v3_trips()
+    validate_v3_trips(args.telemetry_v3)
     validate_sqlite()
     print("Contratos JSON y esquema SQLite verificados")
 

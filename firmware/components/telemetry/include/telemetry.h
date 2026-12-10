@@ -20,6 +20,12 @@ typedef struct {
     bool partial;
 } telemetry_sample_t;
 
+// Lecturas del ciclo actual, indexadas por las definiciones de vehicle-db.
+typedef struct {
+    bool present[OBD_PARAM_COUNT];
+    double values[OBD_PARAM_COUNT];
+} telemetry_values_t;
+
 // Lee RPM, velocidad y temperatura; estas dos, solo si el vehículo las soporta (pids NULL o
 // desconocido = se piden). Solo modifica sample si todas las lecturas son válidas (y entonces
 // deja el voltaje ausente).
@@ -46,6 +52,12 @@ typedef struct {
 bool telemetry_collect_rotating(const obd_transport_t *transport, const obd_pids_t *pids,
                                 telemetry_rotation_t *rotation, unsigned sequence,
                                 telemetry_sample_t *sample);
+
+// Con values, conserva las lecturas del ciclo incluso si otro PID falló. sample mantiene
+// el refrigerante en caché para la pantalla; solo values se usa para los PIDs de v3.
+bool telemetry_collect_cycle(const obd_transport_t *transport, const obd_pids_t *pids,
+                             telemetry_rotation_t *rotation, unsigned sequence,
+                             telemetry_sample_t *sample, telemetry_values_t *values);
 
 // Obtiene una muestra simulada decodificada a partir del paso indicado.
 bool telemetry_collect_simulated(unsigned step, telemetry_sample_t *sample);

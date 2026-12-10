@@ -12,6 +12,7 @@ file(GLOB catalogs CONFIGURE_DEPENDS ${root}/vehicle-db/standards/*.json)
 add_custom_command(OUTPUT ${generated}/obd_params.h ${generated}/obd_params.c
                    COMMAND ${Python3_EXECUTABLE} ${generator} ${generated}
                    COMMAND ${CMAKE_COMMAND} -E touch ${generated}/obd_params.h ${generated}/obd_params.c
-                   DEPENDS ${generator} ${catalogs} ${root}/vehicle-db/standards VERBATIM)
+                   DEPENDS ${generator} ${catalogs} ${root}/vehicle-db/standards
+                           ${root}/vehicle-db/CATALOG_VERSION VERBATIM)
 target_sources(${COMPONENT_LIB} PRIVATE ${generated}/obd_params.h ${generated}/obd_params.c)
 target_include_directories(${COMPONENT_LIB} PUBLIC ${generated})

@@ -19,6 +19,8 @@ idf_component_register(
         sdmmc
         esp_pm
         esp_timer
+        esp_app_format
+        esp_hw_support
         esp_driver_i2c
         esp_driver_ledc
         esp_driver_gpio
