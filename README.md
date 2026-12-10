@@ -57,11 +57,32 @@ conexión busca el protocolo (`ATSP0`); el detectado se guarda por VIN en `build
 y las siguientes conexiones lo prueban primero. Ese archivo contiene el VIN, que es dato personal:
 no lo compartas.
 
-### En un microcontrolador (puente de banco)
+### En el ESP32 con ESP-IDF
 
-Para probar el cliente del firmware en una placa real antes de tener el cliente Bluetooth del
-ESP32: la placa (ESP8266 o ESP32, por USB) corre `obd_client` y la PC solo reenvía los bytes
-al adaptador. Pantalla, buzzer y potenciómetro de silencio: pines en `firmware/targets/arduino/hal_*.cpp`.
+Activa ESP-IDF v5.5.4 y carga el firmware de producto en un ESP32 con Bluetooth Clásico.
+
+```sh
+cd firmware
+idf.py set-target esp32
+idf.py -p /dev/ttyUSB0 flash monitor
+```
+
+En la consola serie a 115200 baudios, envía `MAC AA:BB:CC:DD:EE:FF` con la dirección del
+ELM327 SPP. El ESP32 guarda la dirección y reinicia. `STATUS` muestra el modo, el enlace
+y el estado de la microSD. Envía `SIM` para borrar la MAC y volver a la simulación.
+`BT_SLEEP on` desconecta el enlace SPP durante el reposo para permitir el *light sleep*.
+`BT_SLEEP off` conserva el enlace Bluetooth en reposo y es la opción por defecto.
+
+Conecta la microSD FAT32 por SPI con GPIO 5 (CS), 18 (SCK), 19 (MISO) y 23 (MOSI). Cada
+muestra se emite en el monitor y se añade a `/telemetry.jsonl` en la tarjeta. Si el montaje
+o la escritura fallan, la captura sigue por UART. Después de corregir el problema o
+reinsertar la tarjeta, reinicia el ESP32 para reanudar el registro.
+
+### Puente de banco por USB
+
+El arnés permite probar `obd_client` en una placa ESP8266 o ESP32 por USB. La PC reenvía los
+bytes al adaptador. Los pines de la pantalla, el buzzer y el potenciómetro de silencio están
+en `firmware/targets/arduino/hal_*.cpp`.
 
 ```sh
 make bridge-upload                                  # BRIDGE_FQBN=esp8266:esp8266:nodemcuv2 PORT=/dev/ttyUSB0
@@ -84,8 +105,8 @@ copia `drivecore.ino` a `sketch.ino` y añade los archivos `.c`, `.cpp` y `.h` e
 Copia `diagram.json` y agrega las librerías de `libraries.txt` desde el Library Manager.
 Al pulsar ▶, el monitor serie emite JSONL `telemetry-v2`, la pantalla OLED muestra el estado, el protocolo y las alertas,
 la microSD registra `/telemetry.jsonl` y el buzzer avisa cuando hay una alerta con audio activo.
-El segundo interruptor simula la llave: al bajarlo la ECU deja de responder, la OLED muestra
-`APAGADO?` y, unos 30 s después, `REPOSO`. Al subirlo vuelve a leer en menos de 10 s.
+El segundo interruptor simula la llave. Al bajarlo la ECU deja de responder, la OLED muestra
+`APAGADO?` y, unos 30 s después, `REPOSO`. Al subirlo vuelve a leer en el siguiente sondeo de voltaje.
 También puedes compilar el mismo sketch con Arduino CLI si tienes instalado el core ESP32 y las librerías.
 
 ```sh
@@ -102,7 +123,9 @@ idf.py build
 
 Abre `firmware/` como carpeta de trabajo en VS Code y ejecuta **Wokwi: Start Simulator**, o ejecuta
 `wokwi-cli .` desde ese directorio con el CLI configurado. Wokwi usa el manifiesto, las imágenes de
-flash y el ELF generados por el build. El firmware nativo emite telemetría `telemetry-v2` simulada en el monitor serie.
+flash y el ELF generados por el build. El firmware nativo usa el mismo cliente y adaptador
+simulado que el arnés Arduino, emite `telemetry-v2` en el monitor serie y apaga la OLED al
+entrar en reposo. El GPIO 27 controla la llave simulada.
 Para cargarlo en la [plantilla web de firmware personalizado](https://wokwi.com/projects/345965837035766355),
 genera `build/uf2.bin` con `idf.py uf2` y selecciona **Upload Firmware and Start Simulation…**.
 [Guía de Wokwi para ESP-IDF](https://docs.wokwi.com/vscode/esp-idf).
@@ -124,7 +147,7 @@ genera `build/uf2.bin` con `idf.py uf2` y selecciona **Upload Firmware and Start
 
 ```text
 firmware/
-  main/            arranque (main.c)
+  main/            arranque, transporte Bluetooth SPP y HAL nativos de ESP-IDF
   components/
     obd/           protocolo OBD, política de servicios, cadencia y DTC
     elm327/        adaptador ELM327: comandos, sesión y flujo de bytes
@@ -136,8 +159,9 @@ firmware/
 - Cada componente publica sus cabeceras en `include/` y declara en su `CMakeLists.txt` de cuáles
   depende: `obd` de ninguno, `elm327` y `telemetry` de `obd`, y `device` de `obd` y `telemetry`. Incluir
   otro sin declararlo, o crear un ciclo, hace fallar `make test`.
-- El ciclo usa `vehicle_adapter_t` para conectar y tomar muestras. El puente de banco y
-  la herramienta RFCOMM le proporcionan un adaptador ELM327.
+- El ciclo usa `vehicle_adapter_t` para conectar y tomar muestras. El firmware de producto, el
+  puente de banco y la herramienta RFCOMM pueden usar el adaptador ELM327. Los modos de
+  simulación de ESP-IDF y Arduino usan el mismo adaptador simulado.
 - Un módulo nuevo va en un componente existente: basta con agregar el `.c` y el `.h`. Las pruebas
   son los archivos `tests/*_test.c` (las que usan `elm327` lo enlazan en `tests/CMakeLists.txt`).
 - Un componente nuevo solo se justifica si depende de otro hardware o se puede reemplazar entero;

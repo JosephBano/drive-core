@@ -270,9 +270,13 @@ static bool publish_sample(obd_client_t *client, telemetry_sample_t *sample,
         }
         return false;
     }
-    int written = telemetry_format_json_v2(sample, "obd2", NULL, client->dtc.stored.codes[0],
-                                           client->dtc.stored.count, client->line,
-                                           sizeof client->line);
+    const char *source = adapter->simulated ? "simulated" : "obd2";
+    if (adapter->simulated) {
+        client->last_fix = gnss_simulate_fix(sample->sequence);
+    }
+    int written = telemetry_format_json_v2(sample, source, &client->last_fix,
+                                           client->dtc.stored.codes[0], client->dtc.stored.count,
+                                           client->line, sizeof client->line);
     if (written > 0 && (size_t)written < sizeof client->line) {
         client->io.emit(client->io.context, client->line);
     }

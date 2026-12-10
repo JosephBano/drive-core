@@ -1,7 +1,7 @@
 #include "power_ctrl.h"
 
-#include "hal_buzzer_idf.h"
-#include "hal_oled_idf.h"
+#include "hal_buzzer.h"
+#include "hal_display.h"
 
 #include "esp_log.h"
 #include "esp_pm.h"
@@ -49,7 +49,7 @@ void power_ctrl_set_sleep(bool sleeping)
     in_sleep = sleeping;
     if (sleeping) {
         hal_buzzer_stop();
-        hal_oled_set_power(false);
+        hal_display_set_power(false);
 #if CONFIG_PM_ENABLE
         if (active_cpu_lock) {
             esp_pm_lock_release(active_cpu_lock);
@@ -68,7 +68,7 @@ void power_ctrl_set_sleep(bool sleeping)
             esp_pm_lock_acquire(active_cpu_lock);
         }
 #endif
-        hal_oled_set_power(true);
+        hal_display_set_power(true);
         ESP_LOGI(TAG, "Modo normal ACTIVO (OLED ON, CPU máxima)");
     }
 }

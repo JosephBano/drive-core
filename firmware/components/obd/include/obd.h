@@ -99,6 +99,9 @@ bool obd_decode(uint8_t pid, const uint8_t *response, size_t length, double *val
 
 size_t obd_simulate(unsigned step, const uint8_t request[2], uint8_t response[4]);
 
+// Voltaje simulado con el alternador en marcha, en función de la fase del recorrido.
+double obd_simulate_battery_voltage(unsigned step);
+
 // Transporte simulado; el contexto apunta al paso de simulación (unsigned).
 // Responde a los servicios 01, 03, 07 y 0A; a los demás, con 7F <servicio> 11.
 size_t obd_simulated_request(void *context, uint8_t service, const uint8_t *data,

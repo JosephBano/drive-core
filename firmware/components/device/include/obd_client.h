@@ -62,6 +62,7 @@ typedef struct {
     protocol_memory_t memory;
     unsigned sequence; // muestras emitidas
     telemetry_sample_t last_sample; // la última emitida (para la pantalla y las alertas)
+    gnss_fix_t last_fix; // posición incluida en la última muestra
     uint32_t connected_at_ms;
     char line[512]; // fuera de la pila: en el ESP8266 el lazo tiene 4 KB
 } obd_client_t;

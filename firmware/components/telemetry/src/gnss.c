@@ -179,3 +179,13 @@ bool gnss_parse_rmc(const char *sentence, gnss_fix_t *fix)
     fix->speed_kmh = knots * 1.852;
     return true;
 }
+
+gnss_fix_t gnss_simulate_fix(unsigned step)
+{
+    gnss_fix_t fix = {0};
+    char nmea[128];
+    if (gnss_simulate_rmc(step, nmea, sizeof nmea) == 0 || !gnss_parse_rmc(nmea, &fix)) {
+        fix.valid = false;
+    }
+    return fix;
+}

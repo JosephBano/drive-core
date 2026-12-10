@@ -1,16 +1,16 @@
 #include "alerts.h"
 #include "bt_spp_stream.h"
 #include "device_config.h"
-#include "dtc_monitor.h"
 #include "elm327_adapter.h"
 #include "elm327_stream.h"
-#include "hal_buzzer_idf.h"
-#include "hal_oled_idf.h"
-#include "hal_storage_idf.h"
+#include "hal_buzzer.h"
+#include "hal_display.h"
+#include "hal_storage.h"
 #include "obd_client.h"
 #include "power_ctrl.h"
-#include "telemetry.h"
+#include "simulated_vehicle.h"
 
+#include "driver/gpio.h"
 #include "driver/uart.h"
 #include "esp_log.h"
 #include "esp_system.h"
@@ -27,6 +27,7 @@
 #define SAMPLE_INTERVAL_MS 1000
 #define DTC_INTERVAL_MS 60000
 #define SIM_DTC_INTERVAL_MS 5000
+#define SIM_ENGINE_GPIO GPIO_NUM_27
 #define CONSOLE_UART UART_NUM_0
 
 static const char *TAG = "drivecore";
@@ -35,9 +36,8 @@ static device_config_t dev_cfg;
 static elm327_stream_t spp_stream;
 static elm327_adapter_t elm_adapter;
 static obd_client_t obd_client;
-static dtc_monitor_t sim_dtc;
-static char sim_line[512];
-static hal_oled_status_t oled_status;
+static simulated_vehicle_t sim_vehicle;
+static hal_display_status_t oled_status;
 static char console_buf[128];
 static size_t console_len = 0;
 
@@ -90,7 +90,7 @@ static void client_emit(void *ctx, const char *json)
 {
     (void)ctx;
     puts(json);
-    hal_storage_append_line(json);
+    oled_status.sd_ready = hal_storage_append_line(json);
 }
 
 static void print_status(void)
@@ -100,12 +100,12 @@ static void print_status(void)
         device_config_format_mac(dev_cfg.mac, mac_text);
     }
     printf("STATUS: mode=%s mac=%s bt=%s bt_sleep=%s power=%s oled=%s sd=%s mute=%s heap=%lu\n",
-           dev_cfg.has_mac ? "BT_SPP" : "SIM",
+           oled_status.simulated ? "SIM" : "BT_SPP",
            mac_text,
            bt_spp_stream_is_connected() ? "connected" : "disconnected",
            dev_cfg.bt_sleep ? "on" : "off",
            power_ctrl_is_sleeping() ? "SLEEP" : "ACTIVE",
-           hal_oled_is_ready() ? "ok" : "missing",
+           hal_display_is_ready() ? "ok" : "missing",
            hal_storage_is_ready() ? "ok" : "missing",
            hal_buzzer_is_muted() ? "yes" : "no",
            (unsigned long)esp_get_free_heap_size());
@@ -162,57 +162,52 @@ static void init_nvs(void)
     }
 }
 
-static void run_simulated_loop(void)
+static vehicle_adapter_t init_adapter(void)
 {
-    dtc_monitor_init(&sim_dtc, SIM_DTC_INTERVAL_MS, SIM_DTC_INTERVAL_MS);
-    oled_status.simulated = true;
-    oled_status.protocol_label = "SIM";
-
-    TickType_t last_wake = xTaskGetTickCount();
-    for (unsigned step = 0;; ++step) {
-        poll_console();
-        oled_status.audio_muted = hal_buzzer_is_muted();
-        oled_status.obd_reading = true;
-        oled_status.obd_pulse = !oled_status.obd_pulse;
-        uint32_t now_ms = (uint32_t)pdTICKS_TO_MS(xTaskGetTickCount());
-        if (telemetry_simulate_v2(step, now_ms, &sim_dtc, NULL, NULL, sim_line, sizeof sim_line)) {
-            puts(sim_line);
-            hal_storage_append_line(sim_line);
+    if (dev_cfg.has_mac) {
+        if (bt_spp_stream_init(dev_cfg.mac)) {
+            spp_stream = bt_spp_stream_interface();
+            return elm327_adapter_init(&elm_adapter, elm327_stream_exchange, &spp_stream);
         }
-        hal_oled_render(FIRMWARE_VERSION, &oled_status);
-        vTaskDelayUntil(&last_wake, pdMS_TO_TICKS(SAMPLE_INTERVAL_MS));
+        ESP_LOGE(TAG, "No se pudo inicializar Bluetooth SPP; cayendo a modo simulado.");
     }
+
+    // La llave simulada queda en marcha si el pin no está conectado.
+    const gpio_config_t engine_switch = {
+        .pin_bit_mask = 1ULL << SIM_ENGINE_GPIO,
+        .mode = GPIO_MODE_INPUT,
+        .pull_up_en = GPIO_PULLUP_ENABLE,
+    };
+    gpio_config(&engine_switch);
+    return simulated_vehicle_adapter(&sim_vehicle);
 }
 
-static void run_bt_spp_loop(void)
+static void run_client(vehicle_adapter_t adapter)
 {
-    if (!bt_spp_stream_init(dev_cfg.mac)) {
-        ESP_LOGE(TAG, "No se pudo inicializar Bluetooth SPP; cayendo a modo simulado.");
-        run_simulated_loop();
-        return;
-    }
-
-    spp_stream = bt_spp_stream_interface();
-    const vehicle_adapter_t adapter =
-        elm327_adapter_init(&elm_adapter, elm327_stream_exchange, &spp_stream);
-    const obd_client_config_t cfg = {SAMPLE_INTERVAL_MS, DTC_INTERVAL_MS, false};
+    const obd_client_config_t cfg = {
+        SAMPLE_INTERVAL_MS, adapter.simulated ? SIM_DTC_INTERVAL_MS : DTC_INTERVAL_MS, false};
     const obd_clock_t clk = {clock_now_ms, clock_sleep_ms, NULL};
     const obd_client_io_t io = {client_log, client_emit, NULL, NULL};
+    static const alerts_config_t demo_alerts = ALERTS_CONFIG_DEMO;
 
     if (!obd_client_init(&obd_client, &cfg, adapter, clk, io, NULL)) {
         ESP_LOGE(TAG, "obd_client_init falló.");
         return;
     }
 
-    oled_status.simulated = false;
     for (;;) {
         poll_console();
+        if (adapter.simulated) {
+            sim_vehicle.engine_on = gpio_get_level(SIM_ENGINE_GPIO) != 0;
+            sim_vehicle.step = obd_client.sequence;
+        }
         bool emitted = false;
         uint32_t wait_ms = obd_client_step(&obd_client, &emitted);
+        const uint32_t step_done_ms = clock_now_ms(NULL);
 
         bool sleeping = obd_client.power.state == POWER_SLEEP;
         power_ctrl_set_sleep(sleeping);
-        if (sleeping && dev_cfg.bt_sleep && bt_spp_stream_is_connected()) {
+        if (!adapter.simulated && sleeping && dev_cfg.bt_sleep && bt_spp_stream_is_connected()) {
             ESP_LOGI(TAG, "BT_SLEEP: cerrando enlace SPP durante reposo");
             bt_spp_stream_disconnect();
         }
@@ -221,17 +216,17 @@ static void run_bt_spp_loop(void)
         oled_status.bt_connected = bt_spp_stream_is_connected();
         oled_status.sleeping = sleeping;
         oled_status.engine_off_suspected = obd_client.power.state == POWER_SUSPECT_OFF;
-        oled_status.protocol_label =
-            (obd_client.identified && obd_client.identity.protocol != OBD_PROTOCOL_UNKNOWN)
-                ? obd_protocol_label(obd_client.identity.protocol)
-                : NULL;
+        oled_status.protocol_label = adapter.simulated ? "SIM" : NULL;
+        if (obd_client.identified && obd_client.identity.protocol != OBD_PROTOCOL_UNKNOWN) {
+            oled_status.protocol_label = obd_protocol_label(obd_client.identity.protocol);
+        }
 
         if (emitted) {
             const telemetry_sample_t *s = &obd_client.last_sample;
             oled_status.obd_reading = true;
             oled_status.obd_pulse = !oled_status.obd_pulse;
             oled_status.alert = alerts_evaluate(
-                NULL, s->rpm, s->coolant_c,
+                adapter.simulated ? &demo_alerts : NULL, s->rpm, s->coolant_c,
                 obd_client.dtc.stored.count > 0 ? obd_client.dtc.stored.codes[0] : NULL);
             hal_buzzer_update_alert(oled_status.alert.active, oled_status.audio_muted);
         } else if (!obd_client.connected || obd_client.power.state != POWER_ACTIVE) {
@@ -241,10 +236,14 @@ static void run_bt_spp_loop(void)
         }
 
         if (!sleeping) {
-            hal_oled_render(FIRMWARE_VERSION, &oled_status);
+            hal_display_render(FIRMWARE_VERSION, &oled_status);
         }
 
-        clock_sleep_ms(NULL, wait_ms);
+        // El cliente ya descontó el tiempo de OBD y de emisión. Descontar también los HAL.
+        const uint32_t peripheral_ms = clock_now_ms(NULL) - step_done_ms;
+        if (peripheral_ms < wait_ms) {
+            clock_sleep_ms(NULL, wait_ms - peripheral_ms);
+        }
     }
 }
 
@@ -256,8 +255,10 @@ void app_main(void)
     device_config_load(&dev_cfg);
     power_ctrl_init();
     hal_buzzer_init();
-    hal_oled_init(FIRMWARE_VERSION);
+    hal_display_init(FIRMWARE_VERSION);
     oled_status.sd_ready = hal_storage_init();
+    const vehicle_adapter_t adapter = init_adapter();
+    oled_status.simulated = adapter.simulated;
     hal_buzzer_play_startup();
 
     ESP_LOGI(TAG, "DriveCore ESP-IDF iniciado (RAM libre: %lu bytes)",
@@ -265,9 +266,5 @@ void app_main(void)
     print_status();
     puts("Comandos por consola: MAC AA:BB:CC:DD:EE:FF | SIM | BT_SLEEP on|off | STATUS");
 
-    if (dev_cfg.has_mac) {
-        run_bt_spp_loop();
-    } else {
-        run_simulated_loop();
-    }
+    run_client(adapter);
 }

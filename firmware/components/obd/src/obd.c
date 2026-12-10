@@ -162,6 +162,16 @@ bool obd_decode(uint8_t pid, const uint8_t *response, size_t length, double *val
     return obd_decode_param(found, response, length, value);
 }
 
+static unsigned simulated_load(unsigned phase)
+{
+    return phase <= 10 ? phase : 20 - phase;
+}
+
+double obd_simulate_battery_voltage(unsigned step)
+{
+    return 13.6 + 0.1 * (double)(simulated_load(step % 20) / 2);
+}
+
 size_t obd_simulate(unsigned step, const uint8_t request[2], uint8_t response[4])
 {
     if (request[0] != MODE_CURRENT_DATA) {
@@ -170,7 +180,7 @@ size_t obd_simulate(unsigned step, const uint8_t request[2], uint8_t response[4]
 
     // Ciclo reproducible con salida, aceleración y frenado.
     unsigned phase = step % 20;
-    unsigned load = phase <= 10 ? phase : 20 - phase;
+    unsigned load = simulated_load(phase);
     response[0] = CURRENT_DATA_RESPONSE;
     response[1] = request[1];
 

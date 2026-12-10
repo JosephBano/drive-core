@@ -66,9 +66,9 @@ La selección de componentes y protocolos es provisional. Antes de comprar el ad
 
 ## Decisión de firmware único
 
-**`firmware/main/` (ESP-IDF + FreeRTOS) es el único firmware de producto de DriveCore.** Ejecuta el ciclo real (`obd_client` sobre Bluetooth Clásico SPP con `elm327_stream`), gestión de energía en reposo (`power_ctrl`) y HAL nativos en C para pantalla OLED I²C (`hal_oled_idf`), almacenamiento microSD FATFS (`hal_storage_idf`) y buzzer/silencio (`hal_buzzer_idf`).
+**`firmware/main/main.c` (ESP-IDF + FreeRTOS) es el único punto de entrada del firmware de producto de DriveCore.** Ejecuta `obd_client` sobre Bluetooth Clásico SPP con `elm327_stream` y emite las muestras como JSONL por UART. Usa `power_ctrl` para gestionar el reposo y HAL nativos en C para la OLED I²C, el registro de las muestras en microSD FATFS y el buzzer LEDC con control de silencio.
 
-Los sketches Arduino de `firmware/targets/` (`wokwi` y `bench`) quedan únicamente como **arneses de demostración y de banco** que reutilizan el mismo `obd_client` sin recibir lógica de aplicación nueva.
+Los sketches Arduino de `firmware/targets/` (`wokwi` y `bench`) quedan como **arneses de demostración y de banco**. Reutilizan `obd_client`. La lógica de aplicación se desarrolla en los componentes compartidos y en el firmware de producto. En Wokwi, ESP-IDF y el arnés Arduino alimentan el cliente con el mismo adaptador simulado.
 
 ## Estado actual
 

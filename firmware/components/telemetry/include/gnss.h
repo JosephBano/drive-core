@@ -17,4 +17,7 @@ size_t gnss_simulate_rmc(unsigned step, char *buffer, size_t size);
 // Valida checksum y decodifica una sentencia NMEA $GPRMC / $GNRMC.
 bool gnss_parse_rmc(const char *sentence, gnss_fix_t *fix);
 
+// Posición reproducible de la demo, decodificada desde una sentencia RMC simulada.
+gnss_fix_t gnss_simulate_fix(unsigned step);
+
 #endif
