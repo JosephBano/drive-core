@@ -5,13 +5,12 @@
 #include "driver/spi_common.h"
 #include "esp_log.h"
 #include "esp_vfs_fat.h"
+#include "ff.h"
 #include "sdmmc_cmd.h"
 
-#include <dirent.h>
 #include <fcntl.h>
 #include <stdio.h>
 #include <string.h>
-#include <sys/stat.h>
 #include <unistd.h>
 
 #define SD_CS_GPIO 5
@@ -19,6 +18,7 @@
 #define SD_MISO_GPIO 19
 #define SD_MOSI_GPIO 23
 #define SD_MOUNT_POINT "/sdcard"
+#define SD_DRIVE "0:" // unidad de FATFS: la microSD es el único volumen montado
 #define SD_LOG_PATH SD_MOUNT_POINT "/telemetry.jsonl"
 
 static const char *TAG = "hal_storage";
@@ -125,28 +125,21 @@ static bool capture_list(void *context,
                          void (*visit)(void *arg, const char *name, uint64_t size), void *arg)
 {
     (void)context;
-    DIR *dir = sd_ready ? opendir(SD_MOUNT_POINT) : NULL;
-    if (!dir) {
+    FF_DIR dir;
+    if (!sd_ready || f_opendir(&dir, SD_DRIVE) != FR_OK) {
         return false;
     }
-    bool ok = true;
-    for (const struct dirent *entry; ok && (entry = readdir(dir));) {
-        // stat es lento en FATFS: solo los que pueden ser capturas.
-        if (strncmp(entry->d_name, "capture-", 8) != 0) {
-            continue;
-        }
-        char path[sizeof SD_MOUNT_POINT + CAPTURE_LOG_NAME_MAX];
-        struct stat info;
-        if (!capture_path(path, sizeof path, entry->d_name)) {
-            continue; // nombre demasiado largo: no es una captura
-        }
-        ok = stat(path, &info) == 0;
-        if (ok) {
-            visit(arg, entry->d_name, (uint64_t)info.st_size);
+    // f_readdir ya trae el tamaño. Con stat() por archivo, cada uno recorrería otra vez el
+    // directorio: segundos de bloqueo con cientos de viajes en la tarjeta.
+    FILINFO info;
+    FRESULT result;
+    while ((result = f_readdir(&dir, &info)) == FR_OK && info.fname[0] != '\0') {
+        if (!(info.fattrib & AM_DIR)) {
+            visit(arg, info.fname, info.fsize);
         }
     }
-    closedir(dir);
-    return ok;
+    f_closedir(&dir);
+    return result == FR_OK;
 }
 
 static bool capture_remove(void *context, const char *name)
