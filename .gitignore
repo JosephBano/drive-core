@@ -10,6 +10,7 @@ gitleaks.sarif
 
 # Capturas locales en la raíz (pueden contener datos del vehículo)
 /*.jsonl
+capture-*.jsonl
 
 # Dependencias y temporales
 node_modules/
