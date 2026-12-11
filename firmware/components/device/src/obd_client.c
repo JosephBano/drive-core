@@ -1,6 +1,5 @@
 #include "obd_client.h"
 
-#include <inttypes.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
@@ -116,6 +115,19 @@ bool obd_client_enable_v3(obd_client_t *client, const obd_client_v3_t *config)
     client->v3 = config;
     client->uptime_clock = now_ms(client);
     client->uptime_ms = client->uptime_clock;
+    return true;
+}
+
+bool obd_client_trip_id(const obd_client_t *client, char id[TELEMETRY_TRIP_ID_MAX + 1])
+{
+    if (!client || !client->v3 || !id) {
+        return false;
+    }
+    if (client->trip_id[0] != '\0') {
+        strcpy(id, client->trip_id);
+    } else {
+        telemetry_format_trip_id(id, client->v3->boot_id, client->trip_number);
+    }
     return true;
 }
 
@@ -247,8 +259,7 @@ static bool start_trip(obd_client_t *client)
 {
     const obd_client_v3_t *v3 = client->v3;
     char trip_id[sizeof client->trip_id];
-    snprintf(trip_id, sizeof trip_id, "t%016" PRIx64 "-%08" PRIx32,
-             v3->boot_id, client->trip_number);
+    telemetry_format_trip_id(trip_id, v3->boot_id, client->trip_number);
     const telemetry_session_t session = {
         .trip_id = trip_id,
         .device_id = v3->device_id,

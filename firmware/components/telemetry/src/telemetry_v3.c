@@ -65,6 +65,12 @@ bool telemetry_trip_id_valid(const char *id)
     return id[strspn(id, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-")] == '\0';
 }
 
+void telemetry_format_trip_id(char id[TELEMETRY_TRIP_ID_MAX + 1], uint64_t boot_id,
+                              uint32_t number)
+{
+    snprintf(id, TELEMETRY_TRIP_ID_MAX + 1, "t%016" PRIx64 "-%08" PRIx32, boot_id, number);
+}
+
 static void append_quoted(json_t *json, const char *value)
 {
     append_text(json, "\"");

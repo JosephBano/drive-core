@@ -7,9 +7,11 @@
 #include "esp_vfs_fat.h"
 #include "sdmmc_cmd.h"
 
+#include <dirent.h>
 #include <fcntl.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #define SD_CS_GPIO 5
@@ -95,6 +97,75 @@ bool hal_storage_write_trip_line(const char *trip_id, bool session, const char *
     snprintf(path, sizeof path, SD_MOUNT_POINT "/%s.jsonl", trip_id);
     // En FATFS, O_APPEND crearía el archivo si falta. Solo la sesión puede crearlo.
     return write_line(path, session ? O_CREAT | O_EXCL : 0, !session, json_line);
+}
+
+static bool capture_path(char *path, size_t size, const char *name)
+{
+    const int length = snprintf(path, size, SD_MOUNT_POINT "/%s", name);
+    return sd_ready && length > 0 && (size_t)length < size;
+}
+
+static bool capture_append(void *context, const char *name, const char *data, size_t length)
+{
+    (void)context;
+    char path[sizeof SD_MOUNT_POINT + CAPTURE_LOG_NAME_MAX];
+    if (!capture_path(path, sizeof path, name)) {
+        return false;
+    }
+    const int fd = open(path, O_WRONLY | O_CREAT, 0600);
+    if (fd < 0) {
+        return false;
+    }
+    const bool written =
+        lseek(fd, 0, SEEK_END) >= 0 && write(fd, data, length) == (ssize_t)length;
+    return close(fd) == 0 && written;
+}
+
+static bool capture_list(void *context,
+                         void (*visit)(void *arg, const char *name, uint64_t size), void *arg)
+{
+    (void)context;
+    DIR *dir = sd_ready ? opendir(SD_MOUNT_POINT) : NULL;
+    if (!dir) {
+        return false;
+    }
+    bool ok = true;
+    for (const struct dirent *entry; ok && (entry = readdir(dir));) {
+        // stat es lento en FATFS: solo los que pueden ser capturas.
+        if (strncmp(entry->d_name, "capture-", 8) != 0) {
+            continue;
+        }
+        char path[sizeof SD_MOUNT_POINT + CAPTURE_LOG_NAME_MAX];
+        struct stat info;
+        if (!capture_path(path, sizeof path, entry->d_name)) {
+            continue; // nombre demasiado largo: no es una captura
+        }
+        ok = stat(path, &info) == 0;
+        if (ok) {
+            visit(arg, entry->d_name, (uint64_t)info.st_size);
+        }
+    }
+    closedir(dir);
+    return ok;
+}
+
+static bool capture_remove(void *context, const char *name)
+{
+    (void)context;
+    char path[sizeof SD_MOUNT_POINT + CAPTURE_LOG_NAME_MAX];
+    return capture_path(path, sizeof path, name) && unlink(path) == 0;
+}
+
+static bool capture_free_bytes(void *context, uint64_t *bytes)
+{
+    (void)context;
+    uint64_t total = 0;
+    return sd_ready && esp_vfs_fat_info(SD_MOUNT_POINT, &total, bytes) == ESP_OK;
+}
+
+capture_fs_t hal_storage_capture_fs(void)
+{
+    return (capture_fs_t){capture_append, capture_list, capture_remove, capture_free_bytes, NULL};
 }
 
 bool hal_storage_is_ready(void)

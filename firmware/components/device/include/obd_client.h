@@ -90,6 +90,10 @@ bool obd_client_init(obd_client_t *client, const obd_client_config_t *config,
 // deben vivir hasta que deje de usarse el cliente.
 bool obd_client_enable_v3(obd_client_t *client, const obd_client_v3_t *config);
 
+// Viaje v3 en curso o, si aún no empieza, el que emitirá la siguiente sesión. Devuelve
+// false, sin tocar id, en v2.
+bool obd_client_trip_id(const obd_client_t *client, char id[TELEMETRY_TRIP_ID_MAX + 1]);
+
 // Un ciclo. Devuelve los ms que conviene esperar antes del siguiente. *emitted (opcional)
 // indica si salió una línea de telemetría.
 uint32_t obd_client_step(obd_client_t *client, bool *emitted);
