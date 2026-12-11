@@ -16,4 +16,5 @@ y este proyecto sigue [Versionado Semántico](https://semver.org/lang/es/).
 - Salida `telemetry-v3` seleccionable en ESP32 y en el simulador, con cabecera `session-v1` y un archivo JSONL por viaje en la microSD.
 - Cliente de sincronización reanudable y esquema SQLite offline-first en `mobile/`.
 - Sincronización de viajes `telemetry-v3` en `mobile/`: tipos, migraciones de SQLite y almacén de viajes compatible con v1 y v2.
+- Modo captura: registro crudo de los intercambios con el ELM327 en la microSD (`CAPTURE on|off`) o desde Linux (`--capture`), con rotación, y `tools/capture_report.py` para resumirlo en el reporte de un vehículo.
 - Guía de contribución (`CONTRIBUTING.md`), plantillas de issues/PR, escaneo de secretos con Gitleaks, sanitizers (ASan/UBSan), análisis estático (`cppcheck`, `ruff`), SonarQube Cloud y flujo automático de versionado en GitHub Releases.

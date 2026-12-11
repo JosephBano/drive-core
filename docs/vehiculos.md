@@ -66,7 +66,16 @@ Cada vehículo pasa por estas etapas en orden. No se avanza si la anterior falla
 
 ## Plantilla de reporte
 
-Guardar como `docs/vehiculos/<marca>-<modelo>-<año>.md`:
+1. Activar el modo captura antes de conectar: `CAPTURE on` en la consola del ESP32, o `CAPTURE=build/host/capture-aveo.jsonl` en `make live-rfcomm`.
+2. Copiar los archivos `capture-<viaje>.jsonl` de la microSD, fuera del repositorio: **contienen el VIN**.
+3. Resumirlos, en orden si hay varias partes:
+
+   ```sh
+   python3 tools/capture_report.py capture-<viaje>.jsonl capture-<viaje>-002.jsonl > reporte.md
+   ```
+
+   La salida no incluye el VIN y trae las secciones `Captura`, `Identificación`, `PIDs soportados`, `Solicitudes` y `Calidad`.
+4. Guardar como `docs/vehiculos/<marca>-<modelo>-<año>.md`, con esas secciones donde indica la plantilla:
 
 ```markdown
 # <Marca> <Modelo> <Motor> <Año>
@@ -76,15 +85,13 @@ Guardar como `docs/vehiculos/<marca>-<modelo>-<año>.md`:
 - Adaptador / transporte:
 - Escáner de referencia:
 
-## Identificación
+## Vehículo
 - Mercado / país:
 - Conector y pines poblados:
-- Protocolo detectado (ATDPN):
-- VIN disponible: sí / no
 - Gateway observado: sí / no / desconocido
 
-## PIDs soportados (servicio 01)
-<máscaras 00/20/40… y lista decodificada>
+<salida de capture_report.py, estacionado: Captura, Identificación, PIDs soportados,
+Solicitudes y Calidad>
 
 ## Comparación con el escáner
 | Parámetro | DriveCore | Escáner | Diferencia |
@@ -95,8 +102,8 @@ Guardar como `docs/vehiculos/<marca>-<modelo>-<año>.md`:
 
 ## Recorrido
 - Duración / distancia:
-- Cadencia real (muestras/s):
-- Solicitudes sin respuesta:
+- Cadencia real (muestras/s): <`Muestras de RPM`, del reporte de la captura del recorrido>
+- Solicitudes sin respuesta: <`NO DATA` y `no_response`, del mismo reporte>
 - Deja de consultar al apagar el motor: sí / no
 
 ## Captura pasiva (CAN)

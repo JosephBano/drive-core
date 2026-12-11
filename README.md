@@ -88,6 +88,25 @@ en la primera línea. En v3 la sesión puede contener el VIN del vehículo. Amba
 emiten también por UART. Si falla el montaje o la escritura, la captura sigue por UART.
 Después de corregir el problema o reinsertar la tarjeta, reinicia el ESP32 para reanudar el registro.
 
+### Modo captura
+
+Guarda cada intercambio con el ELM327 (qué se pidió, qué respondió y cuánto tardó) para validar
+un vehículo. Está apagado por defecto.
+
+- **ESP32:** `CAPTURE on` en la consola lo activa sin reiniciar y lo deja guardado en NVS;
+  `CAPTURE off` lo apaga. Escribe `/capture-<viaje>.jsonl` en la microSD, en partes de hasta
+  4 MB y 64 MB en total: después borra las capturas más antiguas, nunca la telemetría. `STATUS`
+  muestra `capture=on`, `off`, `error` (sin microSD o sin espacio) o `sim` (no hay ELM327).
+- **Linux:** `make live-rfcomm MAC=AA:BB:CC:DD:EE:FF CAPTURE=build/host/capture-aveo.jsonl`. El
+  archivo no debe existir.
+
+No graba en reposo. La captura contiene el VIN, que es dato personal: no la compartas. El resumen
+no lo incluye:
+
+```sh
+python3 tools/capture_report.py capture-<viaje>.jsonl
+```
+
 ### Puente de banco por USB
 
 El arnés permite probar `obd_client` en una placa ESP8266 o ESP32 por USB. La PC reenvía los
