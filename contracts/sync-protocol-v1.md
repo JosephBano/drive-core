@@ -55,11 +55,11 @@ Lista los viajes almacenados en microSD:
 ```
 
 ### 3. `GET /api/v1/trips/{trip_id}/samples?after_sequence=-1&limit=100`
-Devuelve un bloque paginado de muestras (`telemetry-v1` o `telemetry-v2`):
+Devuelve un bloque paginado de muestras (`telemetry-v1`, `telemetry-v2` o `telemetry-v3`):
 ```json
 {
   "trip_id": "trip-0001",
-  "next_sequence": 99,
+  "next_sequence": 0,
   "has_more": true,
   "samples": [
     {"version":1,"source":"simulated","sequence":0,"rpm":800.00,"speed_kmh":0,"coolant_c":70}
@@ -67,8 +67,14 @@ Devuelve un bloque paginado de muestras (`telemetry-v1` o `telemetry-v2`):
 }
 ```
 
+En un viaje v3, la página que empieza en `after_sequence=-1` lleva como primer elemento de `samples` el registro de sesión (`session-v1`), igual que en el JSONL de la microSD. La sesión no tiene secuencia: no cuenta para `limit`, `next_sequence` ni `sample_count`.
+
+El cliente distingue los registros por `type` y `version`. Si recibe uno que no conoce, no confirma el viaje.
+
+En cada página con muestras, `next_sequence` es la secuencia de la última y es mayor que `after_sequence`. Si `has_more` es `true`, la página trae al menos una muestra, sin contar la sesión. El cliente descarta la página y no confirma el viaje si esto no se cumple, si `trip_id` es otro o si un viaje v3 empieza sin sesión.
+
 ### 4. `POST /api/v1/trips/{trip_id}/ack`
-El móvil confirma que persistió el viaje completo en SQLite:
+El móvil confirma que persistió el viaje completo en SQLite. `sample_count` son las muestras que guardó; si son menos que las anunciadas en `GET /trips`, no confirma:
 ```json
 {
   "trip_id": "trip-0001",

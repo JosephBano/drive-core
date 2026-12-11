@@ -38,7 +38,7 @@ Da a `telemetry-v2` un productor real y deja la seguridad en el código.
 | --- | --- | --- | --- |
 | [x] | M2.1 | [#15](https://github.com/JosephBano/drive-core/issues/15) Esquemas `telemetry-v3` y `session-v1` | #11 |
 | [x] | M2.2 | [#16](https://github.com/JosephBano/drive-core/issues/16) Serializador C de v3 | #15, #12 |
-| [ ] | M2.3 | [#17](https://github.com/JosephBano/drive-core/issues/17) Mobile compatible con v2 y v3 | #15 |
+| [x] | M2.3 | [#17](https://github.com/JosephBano/drive-core/issues/17) Mobile compatible con v2 y v3 | #15 |
 
 ## M3 · Validación por vehículo
 

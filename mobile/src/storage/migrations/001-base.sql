@@ -1,4 +1,4 @@
--- Esquema SQLite local para DriveCore Mobile (offline-first, idempotente)
+-- Migración 1: esquema inicial de DriveCore Mobile (offline-first, idempotente).
 
 CREATE TABLE IF NOT EXISTS trips (
   trip_id TEXT PRIMARY KEY,

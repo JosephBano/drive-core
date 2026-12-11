@@ -103,12 +103,13 @@ def validate_v3_trips(simulated):
 
 
 def validate_sqlite():
-    schema = (ROOT / "mobile/src/storage/schema.sql").read_text(encoding="utf-8")
+    paths = sorted((ROOT / "mobile/src/storage/migrations").glob("*.sql"))
+    base, *updates = (path.read_text(encoding="utf-8") for path in paths)
     with sqlite3.connect(":memory:") as db:
         db.execute("PRAGMA foreign_keys = ON")
-        # La inicialización se puede repetir al reabrir la app.
-        db.executescript(schema)
-        db.executescript(schema)
+        # La primera migración se repite sobre las bases anteriores a las migraciones.
+        db.executescript(base)
+        db.executescript(base)
         db.execute("INSERT INTO trips (trip_id, device_id) VALUES ('trip', 'esp32')")
         sample = """
             INSERT INTO telemetry_samples (trip_id, sequence, version, source, rpm, speed_kmh, coolant_c)
@@ -116,13 +117,20 @@ def validate_sqlite():
         """
         db.execute(sample)
         db.execute("INSERT INTO dtc_events (trip_id, sequence, code) VALUES ('trip', 0, 'P0133')")
+        db.commit()
+        # Lo anterior se guardó con la versión inicial de la app y debe sobrevivir a las demás.
+        for update in updates:
+            db.executescript(update)
+        # v3: sin campos fijos.
+        db.execute("INSERT INTO telemetry_samples (trip_id, sequence, version, uptime_ms) VALUES ('trip', 2, 3, 1000)")
+        db.execute("INSERT INTO telemetry_values VALUES ('trip', 2, 'engine.rpm', 812.25, 'j1979')")
         # v2: battery_v es opcional (adaptadores sin ATRV); la muestra v1 queda sin voltaje.
         db.execute("""
             INSERT INTO telemetry_samples (trip_id, sequence, version, source, rpm, speed_kmh, coolant_c, battery_v)
             VALUES ('trip', 1, 2, 'obd2', 805.5, 0, 90, 12.4)
         """)
         voltages = db.execute("SELECT battery_v FROM telemetry_samples ORDER BY sequence").fetchall()
-        if voltages != [(None,), (12.4,)]:
+        if voltages != [(None,), (12.4,), (None,)]:
             raise RuntimeError(f"SQLite no conserva battery_v (o su ausencia): {voltages}")
         try:
             db.execute(sample)
@@ -133,7 +141,7 @@ def validate_sqlite():
             raise RuntimeError("SQLite permitió dos muestras con la misma secuencia del viaje")
 
         db.execute("DELETE FROM trips WHERE trip_id = 'trip'")
-        for table in ("telemetry_samples", "dtc_events"):
+        for table in ("telemetry_samples", "telemetry_values", "dtc_events"):
             if db.execute(f"SELECT COUNT(*) FROM {table}").fetchone() != (0,):
                 raise RuntimeError(f"SQLite no eliminó las filas asociadas de {table}")
 

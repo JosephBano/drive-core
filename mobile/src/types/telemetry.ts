@@ -7,7 +7,13 @@ export interface GnssFix {
   speed_kmh?: number;
 }
 
+/** Sin fix solo se informa `valid`; con fix, la posición es obligatoria. */
+export type GnssFixV3 =
+  | { valid: false }
+  | { valid: true; lat: number; lon: number; speed_kmh?: number };
+
 export interface TelemetrySampleV1 {
+  type?: undefined;
   version: 1;
   source: "simulated";
   sequence: number;
@@ -17,6 +23,7 @@ export interface TelemetrySampleV1 {
 }
 
 export interface TelemetrySampleV2 {
+  type?: undefined;
   version: 2;
   source: TelemetrySource;
   sequence: number;
@@ -29,7 +36,38 @@ export interface TelemetrySampleV2 {
   dtcs: string[];
 }
 
-export type TelemetrySample = TelemetrySampleV1 | TelemetrySampleV2;
+/** Origen de un valor. Sirve para depurar: se puede ignorar. */
+export type ParamSource =
+  | "sim"
+  | "j1979"
+  | "j1979-2"
+  | "enhanced"
+  | "adapter"
+  | "can-broadcast"
+  | "aldl";
+
+export interface ParamValue {
+  /** La unidad la fija el catálogo (`vehicle-db/`). */
+  v: number;
+  src: ParamSource;
+}
+
+export interface TelemetrySampleV3 {
+  type: "sample";
+  version: 3;
+  sequence: number;
+  /** Milisegundos desde el arranque del dispositivo. */
+  uptime_ms: number;
+  /** Por ID del catálogo (`engine.rpm`). Un parámetro que no se pudo leer no aparece. */
+  params: Record<string, ParamValue>;
+  gnss: GnssFixV3;
+  dtcs: string[];
+}
+
+export type TelemetrySample = TelemetrySampleV1 | TelemetrySampleV2 | TelemetrySampleV3;
+
+/** Registro de un viaje: `type` separa la sesión de las muestras y `version`, las muestras entre sí. */
+export type TripRecord = TripSessionV1 | TelemetrySample;
 
 /** Protocolo OBD detectado (contracts/sync-status-v1.schema.json). */
 export type ObdProtocolId =
@@ -45,6 +83,25 @@ export type ObdProtocolId =
   | "sae-j1939"
   | "user1-can"
   | "user2-can";
+
+/** Cabecera de un viaje v3 (contracts/session-v1.schema.json). */
+export interface TripSessionV1 {
+  type: "session";
+  version: 1;
+  trip_id: string;
+  device_id: string;
+  firmware: string;
+  vehicle: {
+    /** VIN (ISO 3779); ausente si el vehículo no lo informa. Dato personal: no sale del teléfono. */
+    vin?: string;
+    protocol?: ObdProtocolId;
+    /** Perfil de `vehicle-db/`; `id` con la forma `marca/modelo-año`. */
+    profile?: { id: string; version: number };
+  };
+  catalog_version: number;
+  /** `SS:PP` o `22:DDDD` en hexadecimal; ausente si se desconocen, vacío si no hay ninguno. */
+  supported_pids?: string[];
+}
 
 export interface DeviceStatusV1 {
   protocol_version: 1;
@@ -75,7 +132,8 @@ export interface TripSamplesPage {
   trip_id: string;
   next_sequence: number;
   has_more: boolean;
-  samples: TelemetrySample[];
+  /** En un viaje v3, la primera página empieza con la sesión. */
+  samples: TripRecord[];
 }
 
 export interface TripAckRequest {

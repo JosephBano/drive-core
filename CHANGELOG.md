@@ -15,4 +15,5 @@ y este proyecto sigue [Versionado Semántico](https://semver.org/lang/es/).
 - Esquemas JSON para `telemetry-v1`, `telemetry-v2`, `telemetry-v3`, `session-v1` y `sync-status-v1` con validación automatizada.
 - Salida `telemetry-v3` seleccionable en ESP32 y en el simulador, con cabecera `session-v1` y un archivo JSONL por viaje en la microSD.
 - Cliente de sincronización reanudable y esquema SQLite offline-first en `mobile/`.
+- Sincronización de viajes `telemetry-v3` en `mobile/`: tipos, migraciones de SQLite y almacén de viajes compatible con v1 y v2.
 - Guía de contribución (`CONTRIBUTING.md`), plantillas de issues/PR, escaneo de secretos con Gitleaks, sanitizers (ASan/UBSan), análisis estático (`cppcheck`, `ruff`), SonarQube Cloud y flujo automático de versionado en GitHub Releases.

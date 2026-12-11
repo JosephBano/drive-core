@@ -82,21 +82,11 @@ mientras se conserve la NVS del dispositivo.
 
 1. El firmware conserva la salida v2 por defecto. `TELEMETRY 3` activa v3 en el ESP32 y guarda la selección en NVS. `TELEMETRY 2` vuelve a v2. El cambio se aplica al reiniciar.
 2. La app acepta v1, v2 y v3, y distingue por `version`/`type`.
-3. SQLite agrega una tabla de valores por parámetro, sin romper `telemetry_samples`:
-
-   ```sql
-   CREATE TABLE telemetry_values (
-     trip_id TEXT NOT NULL,
-     sequence INTEGER NOT NULL,
-     param_id TEXT NOT NULL,
-     value REAL NOT NULL,
-     src TEXT NOT NULL,
-     PRIMARY KEY (trip_id, sequence, param_id),
-     FOREIGN KEY (trip_id) REFERENCES trips(trip_id) ON DELETE CASCADE
-   );
-   ```
-
-4. `sync-protocol` sube de versión solo si cambian los endpoints. El cursor `(trip_id, sequence)` se mantiene.
+3. SQLite agrega una tabla de valores por parámetro (`telemetry_values`) y las columnas de sesión
+   en `trips`. La migración [002-telemetry-v3.sql](../mobile/src/storage/migrations/002-telemetry-v3.sql)
+   conserva los viajes ya sincronizados. `telemetry_samples` tiene una fila por muestra de
+   cualquier versión: `rpm`, `speed_kmh`, `coolant_c` y `source` solo son obligatorios en v1 y v2.
+4. `sync-protocol` sube de versión solo si cambian los endpoints. El cursor `(trip_id, sequence)` se mantiene. La sesión viaja en la primera página de muestras, como describe [sync-protocol-v1](../contracts/sync-protocol-v1.md).
 
 ## Tamaño
 
