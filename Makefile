@@ -30,7 +30,7 @@ test-contracts: host
 	$(PYTHON) tests/check_vehicle_db.py
 
 test-mobile:
-	node --test mobile/tests/syncClient.test.mjs
+	node --test mobile/tests/*.test.mjs
 
 # La compilación va a stderr. stdout queda reservado para el JSONL de la versión elegida.
 TELEMETRY_VERSION ?= 1

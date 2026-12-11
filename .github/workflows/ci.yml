@@ -201,7 +201,7 @@ jobs:
             --experimental-test-coverage \
             --test-reporter=lcov \
             --test-reporter-destination=build/coverage/mobile.lcov \
-            mobile/tests/syncClient.test.mjs
+            mobile/tests/*.test.mjs
       - name: Run SonarQube Cloud scan
         uses: SonarSource/sonarqube-scan-action@v8
         env:

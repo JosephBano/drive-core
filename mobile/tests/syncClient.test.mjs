@@ -29,6 +29,9 @@ function memoryStore() {
       assert.equal(tripId, trip.trip_id);
       return sequences.at(-1) ?? -1;
     },
+    async getSampleCount() {
+      return sequences.length;
+    },
     async saveSamples(tripId, samples) {
       assert.equal(tripId, trip.trip_id);
       sequences.push(...samples.map((sample) => sample.sequence));
