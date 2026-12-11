@@ -1,6 +1,7 @@
 #define _POSIX_C_SOURCE 200809L
 
 #include "elm327_adapter.h"
+#include "elm327_capture.h"
 #include "obd_client.h"
 #include "protocol_memory.h"
 
@@ -324,6 +325,8 @@ static void print_usage(const char *prog)
             "  --dtc-interval-ms <ms> Periodo de lectura de DTC 03/07/0A (por defecto: %d)\n"
             "  --protocol-file <ruta> Recuerda el protocolo por vehículo (VIN) entre ejecuciones\n"
             "                        (contiene el VIN: dato personal)\n"
+            "  --capture <ruta>      Guarda cada intercambio en un archivo JSONL nuevo\n"
+            "                        (contiene el VIN: dato personal)\n"
             "  --verbose             Imprime intercambios TX/RX en stderr\n"
             "  --help                Muestra esta ayuda\n",
             prog, DEFAULT_CHANNEL, DEFAULT_SAMPLES, DEFAULT_INTERVAL_MS, DEFAULT_DTC_INTERVAL_MS);
@@ -340,6 +343,37 @@ static bool clock_sleep(void *context, uint32_t ms)
     (void)context;
     sleep_ms(ms);
     return !g_stop; // Ctrl+C: el limitador no consulta al vehículo
+}
+
+// Crea el archivo de captura, solo legible por el usuario. No reutiliza uno que exista: se
+// mezclarían dos sesiones.
+static FILE *open_capture(const char *path)
+{
+    int fd = open(path, O_WRONLY | O_CREAT | O_EXCL, 0600);
+    FILE *file = fd >= 0 ? fdopen(fd, "w") : NULL;
+    if (!file) {
+        fprintf(stderr, "Error: no se pudo crear la captura %s: %s\n", path, strerror(errno));
+        if (fd >= 0) {
+            close(fd);
+        }
+    }
+    return file;
+}
+
+typedef struct {
+    elm327_capture_t exchange;
+    FILE *file;
+} capture_ctx_t;
+
+static void capture_line(void *context, const char *line, size_t length)
+{
+    capture_ctx_t *capture = context;
+    if (fwrite(line, 1, length, capture->file) != length || fflush(capture->file) != 0) {
+        fprintf(stderr, "Aviso: falló la escritura de la captura; se desactiva.\n");
+        fclose(capture->file);
+        capture->file = NULL;
+        capture->exchange.enabled = false;
+    }
 }
 
 static void load_protocol_memory(const char *path, protocol_memory_t *memory)
@@ -403,6 +437,7 @@ int main(int argc, char **argv)
     unsigned long interval_ms = DEFAULT_INTERVAL_MS;
     unsigned long dtc_interval_ms = DEFAULT_DTC_INTERVAL_MS;
     const char *protocol_file = NULL;
+    const char *capture_file = NULL;
     bool verbose = false;
 
     for (int i = 1; i < argc; ++i) {
@@ -428,6 +463,8 @@ int main(int argc, char **argv)
             }
         } else if (strcmp(argv[i], "--protocol-file") == 0 && i + 1 < argc) {
             protocol_file = argv[++i];
+        } else if (strcmp(argv[i], "--capture") == 0 && i + 1 < argc) {
+            capture_file = argv[++i];
         } else if (strcmp(argv[i], "--dtc-interval-ms") == 0 && i + 1 < argc) {
             if (!parse_uint_arg(argv[++i], &dtc_interval_ms) || dtc_interval_ms < 1000) {
                 fprintf(stderr, "Error: --dtc-interval-ms debe ser >= 1000.\n");
@@ -457,6 +494,14 @@ int main(int argc, char **argv)
     sigaction(SIGINT, &sa, NULL);
     sigaction(SIGTERM, &sa, NULL);
 
+    static capture_ctx_t capture;
+    if (capture_file) {
+        capture.file = open_capture(capture_file);
+        if (!capture.file) {
+            return 2;
+        }
+    }
+
     rfcomm_ctx_t ctx = {.fd = -1, .verbose = verbose};
     ctx.addr.rc_family = AF_BLUETOOTH;
     ctx.addr.rc_bdaddr = bdaddr;
@@ -474,13 +519,19 @@ int main(int argc, char **argv)
     const obd_client_io_t io = {log_line, emit_line,
                                 protocol_file ? save_protocol_memory : NULL,
                                 (void *)protocol_file};
-    vehicle_adapter_t adapter = elm327_adapter_init(&elm, rfcomm_exchange, &ctx);
+    const elm327_capture_io_t capture_io = {rfcomm_exchange, &ctx,         clock_now,
+                                            NULL,            capture_line, &capture};
+    elm327_capture_init(&capture.exchange, &capture_io);
+    vehicle_adapter_t adapter =
+        elm327_adapter_init(&elm, elm327_capture_exchange, &capture.exchange);
     if (!obd_client_init(&client, &config, adapter, clock, io, &memory)) {
         fprintf(stderr, "Error: configuración inválida.\n");
         return 2;
     }
 
     while (!g_stop && (samples == 0 || client.sequence < samples)) {
+        // En reposo solo hay ATRV cada 10 s: no se captura.
+        capture.exchange.enabled = capture.file && client.power.state != POWER_SLEEP;
         uint32_t wait = obd_client_step(&client, NULL);
         if (samples == 0 || client.sequence < samples) {
             sleep_ms(wait);
@@ -488,6 +539,9 @@ int main(int argc, char **argv)
     }
 
     rfcomm_close(&ctx);
+    if (capture.file && fclose(capture.file) != 0) {
+        fprintf(stderr, "Aviso: la captura pudo quedar incompleta.\n");
+    }
     return 0;
 }
 

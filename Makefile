@@ -42,9 +42,12 @@ MAC ?=
 SAMPLES ?= 10
 # Protocolo aprendido por VIN: dato personal, queda en build/ (ignorado por git).
 PROTOCOL_FILE ?= $(BIN)/protocols.txt
+# Opcional: archivo nuevo donde guardar cada intercambio (también contiene el VIN).
+CAPTURE ?=
 live-rfcomm:
 	@$(MAKE) --no-print-directory host >&2
-	@$(BIN)/elm327_rfcomm --mac "$(MAC)" --samples "$(SAMPLES)" --protocol-file "$(PROTOCOL_FILE)"
+	@$(BIN)/elm327_rfcomm --mac "$(MAC)" --samples "$(SAMPLES)" --protocol-file "$(PROTOCOL_FILE)" \
+		$(if $(CAPTURE),--capture "$(CAPTURE)")
 
 # Sketches Arduino: los componentes y el HAL se copian a una sola carpeta, así que los
 # nombres de archivo no se repiten entre componentes. La tabla de vehicle-db/ se genera ahí.
