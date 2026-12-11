@@ -17,6 +17,9 @@ typedef struct {
 } telemetry_session_t;
 
 bool telemetry_trip_id_valid(const char *id);
+// "t<arranque>-<viaje>" en hexadecimal: en orden alfabético queda el de creación.
+void telemetry_format_trip_id(char id[TELEMETRY_TRIP_ID_MAX + 1], uint64_t boot_id,
+                              uint32_t number);
 // Longitud como snprintf, sin LF. -1 si no se puede serializar el registro.
 int telemetry_format_session_json(const telemetry_session_t *session, char *buffer, size_t size);
 int telemetry_format_json_v3(const telemetry_sample_t *sample, const telemetry_values_t *values,

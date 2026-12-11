@@ -11,6 +11,7 @@
 #define KEY_BT_SLEEP "bt_sleep"
 #define KEY_TELEMETRY_VERSION "telemetry_ver"
 #define KEY_TELEMETRY_BOOT "telemetry_boot"
+#define KEY_CAPTURE "capture"
 
 static int hex_nibble(char c)
 {
@@ -91,6 +92,10 @@ bool device_config_load(device_config_t *cfg)
         version == DEVICE_TELEMETRY_V3) {
         cfg->telemetry_version = version;
     }
+    uint8_t capture = 0;
+    if (nvs_get_u8(handle, KEY_CAPTURE, &capture) == ESP_OK) {
+        cfg->capture = capture != 0;
+    }
     nvs_close(handle);
     return true;
 }
@@ -149,6 +154,11 @@ bool device_config_save_telemetry_version(uint8_t version)
 {
     return (version == DEVICE_TELEMETRY_V2 || version == DEVICE_TELEMETRY_V3) &&
            save_u8(KEY_TELEMETRY_VERSION, version);
+}
+
+bool device_config_save_capture(bool capture)
+{
+    return save_u8(KEY_CAPTURE, capture ? 1 : 0);
 }
 
 bool device_config_reserve_telemetry_boot(uint32_t *number)

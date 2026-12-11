@@ -85,11 +85,18 @@ static void check_trips(void)
         .buffer = line, .size = sizeof line,
     };
     assert(obd_client_init(&client, &config, simulated_vehicle_adapter(&vehicle), clock, io, NULL));
+    char next[TELEMETRY_TRIP_ID_MAX + 1] = "x";
+    assert(!obd_client_trip_id(&client, next) && strcmp(next, "x") == 0); // v2: sin viajes
     assert(obd_client_enable_v3(&client, &v3));
+    // Antes de la primera muestra ya se sabe el viaje: la captura empieza al conectar.
+    assert(obd_client_trip_id(&client, next));
+    assert(strcmp(next, "t0000000000000011-00000000") == 0);
     assert(cycle(&client, &vehicle, &capture));
     assert(capture.sessions == 1 && capture.count == 1);
     assert(strstr(capture.line, "\"sequence\":0"));
     assert(client.uptime_ms >= UINT32_MAX - 500);
+    assert(strcmp(capture.trip_id, next) == 0);
+    assert(obd_client_trip_id(&client, next) && strcmp(capture.trip_id, next) == 0);
     vehicle.connected = false;
     assert(cycle(&client, &vehicle, &capture));
     assert(capture.sessions == 1 && capture.count == 2);
@@ -104,11 +111,14 @@ static void check_trips(void)
         assert(capture.now - stopped <= client.power.config.confirm_ms + 1000);
     }
     assert(capture.sessions == 1 && capture.count == 2);
+    assert(obd_client_trip_id(&client, next));
+    assert(strcmp(next, "t0000000000000011-00000001") == 0);
     vehicle.engine_on = true;
     capture.now = client.power.next_voltage_probe_ms;
     assert(!cycle(&client, &vehicle, &capture));
     assert(cycle(&client, &vehicle, &capture));
     assert(capture.sessions == 2 && capture.count == 3);
+    assert(strcmp(capture.trip_id, next) == 0);
     assert(strstr(capture.line, "\"sequence\":0"));
 }
 

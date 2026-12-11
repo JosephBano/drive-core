@@ -1,7 +1,9 @@
 #include "alerts.h"
 #include "bt_spp_stream.h"
 #include "device_config.h"
+#include "capture_log.h"
 #include "elm327_adapter.h"
+#include "elm327_capture.h"
 #include "elm327_stream.h"
 #include "hal_buzzer.h"
 #include "hal_display.h"
@@ -32,7 +34,7 @@
 #define SIM_DTC_INTERVAL_MS 5000
 #define SIM_ENGINE_GPIO GPIO_NUM_27
 #define CONSOLE_UART UART_NUM_0
-#define CONSOLE_HELP "MAC AA:BB:CC:DD:EE:FF | SIM | BT_SLEEP on|off | TELEMETRY 2|3 | STATUS"
+#define CONSOLE_HELP "MAC AA:BB:CC:DD:EE:FF | SIM | BT_SLEEP on|off | TELEMETRY 2|3 | CAPTURE on|off | STATUS"
 
 static const char *TAG = "drivecore";
 
@@ -40,6 +42,12 @@ static device_config_t dev_cfg;
 static unsigned active_telemetry_version = DEVICE_TELEMETRY_V2;
 static elm327_stream_t spp_stream;
 static elm327_adapter_t elm_adapter;
+static elm327_capture_t elm_capture;
+static capture_log_t capture_log;
+static bool capture_ready;       // capture_log_init terminó bien
+static bool capture_warned;      // ya se avisó del fallo
+static uint32_t capture_trip;    // viajes en v2, que no los numera
+static uint64_t boot_id;         // 0 = aún sin reservar
 static obd_client_t obd_client;
 static simulated_vehicle_t sim_vehicle;
 static hal_display_status_t oled_status;
@@ -107,6 +115,78 @@ static void client_emit_trip(void *ctx, const char *trip_id, bool session, const
     oled_status.sd_ready = hal_storage_write_trip_line(trip_id, session, json);
 }
 
+static bool reserve_boot_id(void)
+{
+    uint32_t number;
+    if (boot_id == 0 && device_config_reserve_telemetry_boot(&number)) {
+        boot_id = ((uint64_t)number << 32) | esp_random();
+    }
+    return boot_id != 0;
+}
+
+static void capture_emit(void *ctx, const char *line, size_t length)
+{
+    (void)ctx;
+    capture_log_add(&capture_log, line, length);
+}
+
+// Prepara la captura, o la reintenta si había fallado.
+static void capture_start(void)
+{
+    const capture_limits_t limits = CAPTURE_LIMITS_DEFAULT;
+    if (!capture_ready || capture_log.failed) {
+        capture_warned = false;
+        capture_ready = reserve_boot_id() &&
+                        capture_log_init(&capture_log, hal_storage_capture_fs(), &limits);
+    }
+}
+
+static const char *capture_status(void)
+{
+    if (!dev_cfg.capture) {
+        return "off";
+    }
+    if (oled_status.simulated) {
+        return "sim"; // sin ELM327 no hay intercambios
+    }
+    return capture_ready && !capture_log.failed ? "on" : "error";
+}
+
+// Antes de cada ciclo: en reposo no se captura (solo habría ATRV cada 10 s).
+static void capture_before_step(void)
+{
+    elm_capture.enabled =
+        dev_cfg.capture && capture_ready && obd_client.power.state != POWER_SLEEP;
+    if (elm_capture.enabled) {
+        char id[TELEMETRY_TRIP_ID_MAX + 1];
+        if (!obd_client_trip_id(&obd_client, id)) {
+            telemetry_format_trip_id(id, boot_id, capture_trip);
+        }
+        capture_log_set_trip(&capture_log, id);
+    }
+}
+
+static void capture_after_step(bool was_sleeping)
+{
+    if (!was_sleeping && obd_client.power.state == POWER_SLEEP) {
+        ++capture_trip;
+    }
+    if (dev_cfg.capture && !oled_status.simulated && !capture_warned &&
+        !(capture_ready && capture_log_flush(&capture_log))) {
+        capture_warned = true;
+        ESP_LOGW(TAG, "Captura suspendida: falló la microSD o no hay espacio. La telemetría sigue.");
+    }
+}
+
+static void restart(void)
+{
+    if (capture_ready) {
+        capture_log_flush(&capture_log);
+    }
+    vTaskDelay(pdMS_TO_TICKS(200));
+    esp_restart();
+}
+
 static void print_status(void)
 {
     char mac_text[18] = "ninguna (SIM)";
@@ -114,13 +194,14 @@ static void print_status(void)
         device_config_format_mac(dev_cfg.mac, mac_text);
     }
     printf("STATUS: mode=%s mac=%s bt=%s bt_sleep=%s telemetry=v%u telemetry_config=v%u "
-           "power=%s oled=%s sd=%s mute=%s heap=%lu\n",
+           "capture=%s power=%s oled=%s sd=%s mute=%s heap=%lu\n",
            oled_status.simulated ? "SIM" : "BT_SPP",
            mac_text,
            bt_spp_stream_is_connected() ? "connected" : "disconnected",
            dev_cfg.bt_sleep ? "on" : "off",
            active_telemetry_version,
            (unsigned)dev_cfg.telemetry_version,
+           capture_status(),
            power_ctrl_is_sleeping() ? "SLEEP" : "ACTIVE",
            hal_display_is_ready() ? "ok" : "missing",
            hal_storage_is_ready() ? "ok" : "missing",
@@ -141,16 +222,14 @@ static void handle_console_line(const char *raw)
         }
         if (device_config_save_mac(mac)) {
             puts("OK: MAC guardada en NVS; reiniciando en modo Bluetooth SPP...");
-            vTaskDelay(pdMS_TO_TICKS(200));
-            esp_restart();
+            restart();
         } else {
             puts("ERROR: no se pudo guardar la MAC en NVS.");
         }
     } else if (strcmp(raw, "SIM") == 0 || strcmp(raw, "sim") == 0) {
         if (device_config_clear_mac()) {
             puts("OK: MAC borrada; reiniciando en modo simulado...");
-            vTaskDelay(pdMS_TO_TICKS(200));
-            esp_restart();
+            restart();
         }
     } else if (strcmp(raw, "BT_SLEEP on") == 0 || strcmp(raw, "bt_sleep on") == 0) {
         dev_cfg.bt_sleep = true;
@@ -172,11 +251,24 @@ static void handle_console_line(const char *raw)
                    (unsigned)version, active_telemetry_version);
         } else if (device_config_save_telemetry_version(version)) {
             printf("OK: telemetría v%u guardada en NVS. Reiniciando.\n", (unsigned)version);
-            vTaskDelay(pdMS_TO_TICKS(200));
-            esp_restart();
+            restart();
         } else {
             puts("ERROR: no se pudo guardar la versión en NVS.");
         }
+    } else if (strcmp(raw, "CAPTURE on") == 0 || strcmp(raw, "capture on") == 0) {
+        dev_cfg.capture = true;
+        capture_start();
+        printf("%s: CAPTURE=%s (la captura en la microSD contiene el VIN).\n",
+               device_config_save_capture(true) ? "OK" : "ERROR: no se pudo guardar en NVS",
+               capture_status());
+    } else if (strcmp(raw, "CAPTURE off") == 0 || strcmp(raw, "capture off") == 0) {
+        dev_cfg.capture = false;
+        elm_capture.enabled = false;
+        if (capture_ready) {
+            capture_log_flush(&capture_log);
+        }
+        printf("%s: CAPTURE=off.\n",
+               device_config_save_capture(false) ? "OK" : "ERROR: no se pudo guardar en NVS");
     } else if (strcmp(raw, "STATUS") == 0 || strcmp(raw, "status") == 0) {
         print_status();
     } else if (strcmp(raw, "HELP") == 0 || strcmp(raw, "help") == 0) {
@@ -201,7 +293,14 @@ static vehicle_adapter_t init_adapter(void)
     if (dev_cfg.has_mac) {
         if (bt_spp_stream_init(dev_cfg.mac)) {
             spp_stream = bt_spp_stream_interface();
-            return elm327_adapter_init(&elm_adapter, elm327_stream_exchange, &spp_stream);
+            const elm327_capture_io_t capture_io = {
+                .exchange = elm327_stream_exchange,
+                .exchange_context = &spp_stream,
+                .now_ms = clock_now_ms,
+                .emit = capture_emit,
+            };
+            elm327_capture_init(&elm_capture, &capture_io);
+            return elm327_adapter_init(&elm_adapter, elm327_capture_exchange, &elm_capture);
         }
         ESP_LOGE(TAG, "No se pudo inicializar Bluetooth SPP; cayendo a modo simulado.");
     }
@@ -223,8 +322,7 @@ static bool try_enable_v3(obd_client_v3_t *v3)
         ESP_LOGE(TAG, "No se pudo obtener el identificador del dispositivo.");
         return false;
     }
-    uint32_t boot_number;
-    if (!device_config_reserve_telemetry_boot(&boot_number)) {
+    if (!reserve_boot_id()) {
         ESP_LOGE(TAG, "No se pudo reservar el número de arranque para v3 en NVS.");
         return false;
     }
@@ -233,7 +331,7 @@ static bool try_enable_v3(obd_client_v3_t *v3)
     *v3 = (obd_client_v3_t){
         .device_id = device_id,
         .firmware = esp_app_get_description()->version,
-        .boot_id = ((uint64_t)boot_number << 32) | esp_random(),
+        .boot_id = boot_id,
         .emit = client_emit_trip,
         .buffer = v3_line,
         .size = sizeof v3_line,
@@ -263,8 +361,11 @@ static void run_client(vehicle_adapter_t adapter)
         if (try_enable_v3(&v3)) {
             active_telemetry_version = DEVICE_TELEMETRY_V3;
         } else {
-            ESP_LOGW(TAG, "La captura y la consola continuarán con telemetría v2.");
+            ESP_LOGW(TAG, "El registro y la consola continuarán con telemetría v2.");
         }
+    }
+    if (dev_cfg.capture && !adapter.simulated) {
+        capture_start();
     }
     print_status();
 
@@ -275,7 +376,10 @@ static void run_client(vehicle_adapter_t adapter)
             sim_vehicle.step = obd_client.sequence;
         }
         bool emitted = false;
+        const bool was_sleeping = obd_client.power.state == POWER_SLEEP;
+        capture_before_step();
         uint32_t wait_ms = obd_client_step(&obd_client, &emitted);
+        capture_after_step(was_sleeping);
         const uint32_t step_done_ms = clock_now_ms(NULL);
 
         bool sleeping = obd_client.power.state == POWER_SLEEP;

@@ -133,8 +133,18 @@ static void check_fresh_values(void)
     assert(!telemetry_collect_rotating(&transport, &pids, &rotation, cycle, &sample));
 }
 
+static void check_trip_id(void)
+{
+    char id[TELEMETRY_TRIP_ID_MAX + 1];
+    telemetry_format_trip_id(id, 0x112345678u, 2);
+    assert(strcmp(id, "t0000000112345678-00000002") == 0);
+    telemetry_format_trip_id(id, UINT64_MAX, UINT32_MAX);
+    assert(telemetry_trip_id_valid(id));
+}
+
 int main(void)
 {
+    check_trip_id();
     check_session();
     check_sample();
     check_fresh_values();
