@@ -19,11 +19,19 @@ static void check_session(void)
     int length = telemetry_format_session_json(&session, line, sizeof line);
     assert(length > 0 && (size_t)length == strlen(line));
     assert(length == telemetry_format_session_json(&session, NULL, 0));
-    assert(strstr(line, "\"device_id\":\"drive\\\"core\""));
+    const char *escaped_device = strstr(line, "\"device_id\":\"drive\\\"core\"");
+    assert(escaped_device);
     assert(strstr(line, "\"firmware\":\"host\\\\test\""));
     assert(strstr(line, "\"protocol\":\"iso14230-4-kwp-fast\""));
     assert(strstr(line, "\"vin\":\"KL1TD5DE0EB000000\""));
     assert(strstr(line, "\"supported_pids\":[\"01:0C\"]"));
+
+    char prefix[TELEMETRY_V3_JSON_MAX];
+    const size_t end_of_escape = (size_t)(strchr(escaped_device, '\\') - line) + 2;
+    memset(prefix, 'X', sizeof prefix);
+    assert(telemetry_format_session_json(&session, prefix, end_of_escape) == length);
+    assert(memcmp(prefix, line, end_of_escape - 1) == 0);
+    assert(prefix[end_of_escape - 1] == '\0' && prefix[end_of_escape] == 'X');
 
     memset(&pids, 0, sizeof pids);
     session.vin = NULL;
@@ -42,6 +50,8 @@ static void check_session(void)
     length = telemetry_format_session_json(&session, line, sizeof line);
     assert(length > 1984 && (size_t)length < sizeof line);
     assert(strstr(line, "\"01:FF\"]"));
+    session.firmware = "build\r\nother line";
+    assert(telemetry_format_session_json(&session, NULL, 0) == -1);
 }
 
 static void check_sample(void)
