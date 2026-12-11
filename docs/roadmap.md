@@ -46,7 +46,7 @@ Un vehículo a la vez, en este orden. Las etapas y la plantilla de reporte está
 
 | | Orden | Issue | Depende de |
 | --- | --- | --- | --- |
-| [ ] | M3.0 | [#18](https://github.com/JosephBano/drive-core/issues/18) Modo captura de intercambios crudos | #6 |
+| [x] | M3.0 | [#18](https://github.com/JosephBano/drive-core/issues/18) Modo captura de intercambios crudos | #6 |
 | [ ] | M3.1 | [#19](https://github.com/JosephBano/drive-core/issues/19) Chevrolet Aveo Family 2014 · KWP2000 | #7, #8, #10, #18 |
 | [ ] | M3.2 | [#20](https://github.com/JosephBano/drive-core/issues/20) Nissan Tiida 2011 · primer CAN | #19, #13 |
 | [ ] | M3.3 | [#21](https://github.com/JosephBano/drive-core/issues/21) Kia Picanto 2022 · gateway | #20 |
