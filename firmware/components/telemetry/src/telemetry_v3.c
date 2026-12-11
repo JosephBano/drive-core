@@ -2,7 +2,6 @@
 
 #include <inttypes.h>
 #include <math.h>
-#include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -13,21 +12,48 @@ typedef struct {
     bool failed;
 } json_t;
 
-static void append(json_t *json, const char *format, ...)
+static void append_bytes(json_t *json, const char *text, size_t length)
 {
     if (json->failed) {
         return;
     }
-    char *dest = json->length < json->size ? json->buffer + json->length : NULL;
-    va_list args;
-    va_start(args, format);
-    int written = vsnprintf(dest, dest ? json->size - json->length : 0, format, args);
-    va_end(args);
-    if (written < 0) {
+    if (json->length < json->size) {
+        const size_t available = json->size - json->length - 1;
+        const size_t copied = length < available ? length : available;
+        memcpy(json->buffer + json->length, text, copied);
+        json->buffer[json->length + copied] = '\0';
+    }
+    json->length += length;
+}
+
+static void append_text(json_t *json, const char *text)
+{
+    append_bytes(json, text, strlen(text));
+}
+
+static void append_number(json_t *json, const char *number, int length, size_t capacity)
+{
+    if (length <= 0 || (size_t)length >= capacity) {
         json->failed = true;
     } else {
-        json->length += (size_t)written;
+        append_bytes(json, number, (size_t)length);
     }
+}
+
+static void append_uint(json_t *json, uint64_t value)
+{
+    char number[21];
+    const int length = snprintf(number, sizeof number, "%" PRIu64, value);
+    append_number(json, number, length, sizeof number);
+}
+
+// Los parámetros usan cifras significativas. El GNSS conserva su precisión fija.
+static void append_real(json_t *json, double value, int decimals)
+{
+    char number[32];
+    const int length = decimals < 0 ? snprintf(number, sizeof number, "%.15g", value)
+                                   : snprintf(number, sizeof number, "%.*f", decimals, value);
+    append_number(json, number, length, sizeof number);
 }
 
 bool telemetry_trip_id_valid(const char *id)
@@ -39,22 +65,30 @@ bool telemetry_trip_id_valid(const char *id)
     return id[strspn(id, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-")] == '\0';
 }
 
-static void append_metadata(json_t *json, const char *value, size_t max_length)
+static void append_quoted(json_t *json, const char *value)
 {
-    if (!value || !*value || strlen(value) > max_length) {
-        json->failed = true;
-        return;
-    }
-    append(json, "\"");
+    append_text(json, "\"");
     for (const char *c = value; *c; ++c) {
         const unsigned char byte = (unsigned char)*c;
         if (byte < 0x20 || byte > 0x7e) {
             json->failed = true;
             return;
         }
-        append(json, "%s%c", *c == '"' || *c == '\\' ? "\\" : "", *c);
+        if (*c == '"' || *c == '\\') {
+            append_text(json, "\\");
+        }
+        append_bytes(json, c, 1);
     }
-    append(json, "\"");
+    append_text(json, "\"");
+}
+
+static void append_metadata(json_t *json, const char *value, size_t max_length)
+{
+    if (!value || !*value || strlen(value) > max_length) {
+        json->failed = true;
+        return;
+    }
+    append_quoted(json, value);
 }
 
 int telemetry_format_session_json(const telemetry_session_t *session, char *buffer, size_t size)
@@ -63,34 +97,41 @@ int telemetry_format_session_json(const telemetry_session_t *session, char *buff
         return -1;
     }
     json_t json = {.buffer = buffer, .size = size};
-    append(&json, "{\"type\":\"session\",\"version\":1,\"trip_id\":\"%s\",\"device_id\":",
-           session->trip_id);
+    append_text(&json, "{\"type\":\"session\",\"version\":1,\"trip_id\":");
+    append_quoted(&json, session->trip_id);
+    append_text(&json, ",\"device_id\":");
     append_metadata(&json, session->device_id, 64);
-    append(&json, ",\"firmware\":");
+    append_text(&json, ",\"firmware\":");
     append_metadata(&json, session->firmware, 32);
-    append(&json, ",\"vehicle\":{");
+    append_text(&json, ",\"vehicle\":{");
     const bool has_vin = session->vin && strlen(session->vin) == OBD_VIN_LENGTH &&
                          strspn(session->vin, "ABCDEFGHJKLMNPRSTUVWXYZ0123456789") == OBD_VIN_LENGTH;
     if (has_vin) {
-        append(&json, "\"vin\":\"%s\"", session->vin);
+        append_text(&json, "\"vin\":");
+        append_quoted(&json, session->vin);
     }
     const char *protocol = obd_protocol_id(session->protocol);
     if (protocol) {
-        append(&json, "%s\"protocol\":\"%s\"", has_vin ? "," : "", protocol);
+        append_text(&json, has_vin ? ",\"protocol\":" : "\"protocol\":");
+        append_quoted(&json, protocol);
     }
-    append(&json, "},\"catalog_version\":%" PRIu32, OBD_CATALOG_VERSION);
+    append_text(&json, "},\"catalog_version\":");
+    append_uint(&json, OBD_CATALOG_VERSION);
     if (session->supported_pids) {
-        append(&json, ",\"supported_pids\":[");
+        append_text(&json, ",\"supported_pids\":[");
+        const char hex[] = "0123456789ABCDEF";
         const char *separator = "";
         for (unsigned pid = 1; pid <= UINT8_MAX; ++pid) {
             if (pid % 0x20 != 0 && obd_pid_set_has(session->supported_pids, (uint8_t)pid)) {
-                append(&json, "%s\"01:%02X\"", separator, pid);
+                const char identifier[] = {'0', '1', ':', hex[pid >> 4], hex[pid & 0x0f], '\0'};
+                append_text(&json, separator);
+                append_quoted(&json, identifier);
                 separator = ",";
             }
         }
-        append(&json, "]");
+        append_text(&json, "]");
     }
-    append(&json, "}");
+    append_text(&json, "}");
     return json.failed ? -1 : (int)json.length;
 }
 
@@ -98,14 +139,18 @@ static void append_gnss(json_t *json, const gnss_fix_t *fix)
 {
     if (!fix || !fix->valid || !(fix->latitude >= -90 && fix->latitude <= 90) ||
         !(fix->longitude >= -180 && fix->longitude <= 180)) {
-        append(json, "{\"valid\":false}");
+        append_text(json, "{\"valid\":false}");
         return;
     }
-    append(json, "{\"valid\":true,\"lat\":%.6f,\"lon\":%.6f", fix->latitude, fix->longitude);
+    append_text(json, "{\"valid\":true,\"lat\":");
+    append_real(json, fix->latitude, 6);
+    append_text(json, ",\"lon\":");
+    append_real(json, fix->longitude, 6);
     if (fix->speed_kmh >= 0 && fix->speed_kmh <= 500) {
-        append(json, ",\"speed_kmh\":%.1f", fix->speed_kmh);
+        append_text(json, ",\"speed_kmh\":");
+        append_real(json, fix->speed_kmh, 1);
     }
-    append(json, "}");
+    append_text(json, "}");
 }
 
 static bool valid_dtc(const char code[6])
@@ -130,11 +175,22 @@ static void append_dtcs(json_t *json, const dtc_monitor_t *dtc)
                 ++found;
             }
             if (found == count) {
-                append(json, "%s\"%s\"", count == 0 ? "" : ",", code);
+                append_text(json, count == 0 ? "" : ",");
+                append_quoted(json, code);
                 seen[count++] = code;
             }
         }
     }
+}
+
+static void append_parameter(json_t *json, const char *id, double value, const char *source)
+{
+    append_quoted(json, id);
+    append_text(json, ":{\"v\":");
+    append_real(json, value, -1);
+    append_text(json, ",\"src\":");
+    append_quoted(json, source);
+    append_text(json, "}");
 }
 
 int telemetry_format_json_v3(const telemetry_sample_t *sample, const telemetry_values_t *values,
@@ -145,28 +201,33 @@ int telemetry_format_json_v3(const telemetry_sample_t *sample, const telemetry_v
         return -1;
     }
     json_t json = {.buffer = buffer, .size = size};
-    append(&json, "{\"type\":\"sample\",\"version\":3,\"sequence\":%u,\"uptime_ms\":%" PRIu64
-                  ",\"params\":{", sample->sequence, uptime_ms);
+    append_text(&json, "{\"type\":\"sample\",\"version\":3,\"sequence\":");
+    append_uint(&json, sample->sequence);
+    append_text(&json, ",\"uptime_ms\":");
+    append_uint(&json, uptime_ms);
+    append_text(&json, ",\"params\":{");
     const char *separator = "";
     if (values) {
         for (unsigned i = 0; i < OBD_PARAM_COUNT; ++i) {
             if (values->present[i] && isfinite(values->values[i])) {
-                append(&json, "%s\"%s\":{\"v\":%.15g,\"src\":\"%s\"}", separator,
-                       OBD_PARAMS[i].id, values->values[i], simulated ? "sim" : "j1979");
+                append_text(&json, separator);
+                append_parameter(&json, OBD_PARAMS[i].id, values->values[i],
+                                 simulated ? "sim" : "j1979");
                 separator = ",";
             }
         }
     }
     if (sample->has_battery_v && sample->battery_v >= 0 && sample->battery_v <= 40) {
-        append(&json, "%s\"vehicle.battery_voltage\":{\"v\":%.15g,\"src\":\"%s\"}",
-               separator, sample->battery_v, simulated ? "sim" : "adapter");
+        append_text(&json, separator);
+        append_parameter(&json, "vehicle.battery_voltage", sample->battery_v,
+                         simulated ? "sim" : "adapter");
     }
-    append(&json, "},\"gnss\":");
+    append_text(&json, "},\"gnss\":");
     append_gnss(&json, gnss);
-    append(&json, ",\"dtcs\":[");
+    append_text(&json, ",\"dtcs\":[");
     if (dtc) {
         append_dtcs(&json, dtc);
     }
-    append(&json, "]}");
+    append_text(&json, "]}");
     return json.failed ? -1 : (int)json.length;
 }
