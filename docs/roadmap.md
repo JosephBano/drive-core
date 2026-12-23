@@ -1,12 +1,12 @@
 # Roadmap técnico
 
-Secuencia de trabajo para retomar el proyecto sin perderse. Cada fila es un issue de GitHub; el código `[Mx.y]` en su título indica el orden. **Regla:** toma el primer issue abierto cuyas dependencias estén cerradas.
+Secuencia de trabajo para retomar el proyecto sin perderse. Cada fila es un issue de GitHub. El código `[Mx.y]` en su título indica el orden. Toma el primer issue abierto cuyas dependencias estén cerradas y que no esté diferido.
 
 Contexto: [visión](vision.md) · [seguridad](seguridad.md) · [vehículos](vehiculos.md) · [contrato v3](contrato-v3.md) · [producto](producto.md)
 
 ## Cómo retomar
 
-1. Abre [los milestones](https://github.com/JosephBano/drive-core/milestones) y elige el más bajo con issues abiertos.
+1. Abre [los milestones](https://github.com/JosephBano/drive-core/milestones) y elige el más bajo con issues abiertos que puedan avanzar.
 2. Dentro de él, toma el issue de menor código cuyas dependencias ("Depende de") estén cerradas.
 3. Al cerrarlo, marca su casilla aquí.
 
@@ -21,7 +21,10 @@ Da a `telemetry-v2` un productor real y deja la seguridad en el código.
 | [x] | M0.3 | [#7](https://github.com/JosephBano/drive-core/issues/7) Productor v2: DTC 03/07/0A | #6 |
 | [x] | M0.4 | [#8](https://github.com/JosephBano/drive-core/issues/8) VIN (09) y protocolo detectado (ATDPN) | #6 |
 | [x] | M0.5 | [#9](https://github.com/JosephBano/drive-core/issues/9) ELM327: protocolo configurable, ATRV, cadencia | #6 |
-| [ ] | M0.6 | [#10](https://github.com/JosephBano/drive-core/issues/10) Reposo con motor apagado | #9 |
+| [ ] | M0.6 | [#10](https://github.com/JosephBano/drive-core/issues/10) Reposo con motor apagado (medición de corriente diferida) | #9 |
+
+La medición de corriente en banco del #10 se retomará cuando haya equipo disponible. La validación
+del Aveo puede avanzar y conserva la comprobación de que DriveCore deja de consultar al apagar el motor.
 
 ## M1 · Catálogo de parámetros
 
@@ -47,7 +50,7 @@ Un vehículo a la vez, en este orden. Las etapas y la plantilla de reporte está
 | | Orden | Issue | Depende de |
 | --- | --- | --- | --- |
 | [x] | M3.0 | [#18](https://github.com/JosephBano/drive-core/issues/18) Modo captura de intercambios crudos | #6 |
-| [ ] | M3.1 | [#19](https://github.com/JosephBano/drive-core/issues/19) Chevrolet Aveo Family 2014 · KWP2000 | #7, #8, #10, #18 |
+| [ ] | M3.1 | [#19](https://github.com/JosephBano/drive-core/issues/19) Chevrolet Aveo Family 2014 · KWP2000 | #7, #8, #18 |
 | [ ] | M3.2 | [#20](https://github.com/JosephBano/drive-core/issues/20) Nissan Tiida 2011 · primer CAN | #19, #13 |
 | [ ] | M3.3 | [#21](https://github.com/JosephBano/drive-core/issues/21) Kia Picanto 2022 · gateway | #20 |
 | [ ] | M3.4 | [#22](https://github.com/JosephBano/drive-core/issues/22) Toyota RAV4 2022 | #21 |
