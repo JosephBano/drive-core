@@ -51,7 +51,7 @@ class CaptureReport(unittest.TestCase):
 
     def main(self, *args):
         out, err = io.StringIO(), io.StringIO()
-        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        with contextlib.chdir(self.folder), contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             code = capture_report.main([str(arg) for arg in args])
         return code, out.getvalue(), err.getvalue()
 
@@ -176,6 +176,18 @@ class CaptureReport(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual(self.pids(out, "11"), AVEO_PIDS)
         self.assertIn("`a.jsonl`, `b.jsonl`", out)
+
+    def test_cli_only_reads_captures_inside_its_working_directory(self):
+        with tempfile.TemporaryDirectory() as outside_dir:
+            outside = Path(outside_dir) / "capture.jsonl"
+            outside.write_text(json.dumps(exchange("010C", kwp("410C0C96"))) + "\n", encoding="utf-8")
+            link = self.folder / "outside.jsonl"
+            link.symlink_to(outside)
+            for path in (outside, link):
+                with self.subTest(path=path):
+                    code, out, _ = self.main(path)
+                    self.assertEqual(code, 2)
+                    self.assertEqual(out, "")
 
 
 if __name__ == "__main__":
