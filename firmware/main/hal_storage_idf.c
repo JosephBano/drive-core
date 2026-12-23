@@ -17,6 +17,7 @@
 #define SD_SCK_GPIO 18
 #define SD_MISO_GPIO 19
 #define SD_MOSI_GPIO 23
+#define SD_MAX_FREQ_KHZ 5000
 #define SD_MOUNT_POINT "/sdcard"
 #define SD_DRIVE "0:" // unidad de FATFS: la microSD es el único volumen montado
 #define SD_LOG_PATH SD_MOUNT_POINT "/telemetry.jsonl"
@@ -27,6 +28,8 @@ static bool sd_ready = false;
 bool hal_storage_init(void)
 {
     sdmmc_host_t host = SDSPI_HOST_DEFAULT();
+    // Límite validado con el módulo HW-125, que dio errores de CRC a 10 MHz.
+    host.max_freq_khz = SD_MAX_FREQ_KHZ;
     spi_bus_config_t bus_cfg = {
         .mosi_io_num = SD_MOSI_GPIO,
         .miso_io_num = SD_MISO_GPIO,

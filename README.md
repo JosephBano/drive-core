@@ -82,8 +82,9 @@ El firmware emite v2 por defecto. `TELEMETRY 3` guarda v3 en NVS y reinicia. `TE
 restablece v2. `STATUS` muestra la versión activa en `telemetry` y la guardada en `telemetry_config`.
 Si el arranque de v3 falla, la captura sigue en v2 y la consola queda disponible.
 
-Conecta la microSD FAT32 por SPI con GPIO 5 (CS), 18 (SCK), 19 (MISO) y 23 (MOSI). La v2 se
-añade a `/telemetry.jsonl`. La v3 crea un archivo `/<trip_id>.jsonl` por viaje, con la sesión
+Conecta la microSD FAT32 por SPI con GPIO 5 (CS), 18 (SCK), 19 (MISO) y 23 (MOSI). El firmware
+limita el bus a 5 MHz, la frecuencia validada con el módulo HW-125. La v2 se añade a
+`/telemetry.jsonl`. La v3 crea un archivo `/<trip_id>.jsonl` por viaje, con la sesión
 en la primera línea. En v3 la sesión puede contener el VIN del vehículo. Ambas versiones se
 emiten también por UART. Si falla el montaje o la escritura, la captura sigue por UART.
 Después de corregir el problema o reinsertar la tarjeta, reinicia el ESP32 para reanudar el registro.
