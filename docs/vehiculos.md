@@ -68,10 +68,11 @@ Cada vehículo pasa por estas etapas en orden. No se avanza si la anterior falla
 
 1. Activar el modo captura antes de conectar: `CAPTURE on` en la consola del ESP32, o `CAPTURE=build/host/capture-aveo.jsonl` en `make live-rfcomm`.
 2. Copiar los archivos `capture-<viaje>.jsonl` de la microSD, fuera del repositorio: **contienen el VIN**.
-3. Resumirlos, en orden si hay varias partes:
+3. Desde la carpeta de las capturas, invocar el script por su ruta absoluta. Conserva el orden
+   de los archivos si hay varias partes.
 
    ```sh
-   python3 tools/capture_report.py capture-<viaje>.jsonl capture-<viaje>-002.jsonl > reporte.md
+   python3 /ruta/drive-core/tools/capture_report.py capture-<viaje>.jsonl capture-<viaje>-002.jsonl > reporte.md
    ```
 
    La salida no incluye el VIN y trae las secciones `Captura`, `Identificación`, `PIDs soportados`, `Solicitudes` y `Calidad`.

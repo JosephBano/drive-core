@@ -108,6 +108,9 @@ no lo incluye:
 python3 tools/capture_report.py capture-<viaje>.jsonl
 ```
 
+Para leer la tarjeta directamente, abre una terminal en la carpeta donde está montada y ejecuta
+`capture_report.py` mediante su ruta absoluta dentro del repositorio.
+
 ### Puente de banco por USB
 
 El arnés permite probar `obd_client` en una placa ESP8266 o ESP32 por USB. La PC reenvía los

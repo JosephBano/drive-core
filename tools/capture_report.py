@@ -319,10 +319,17 @@ def report(paths):
 
 def main(argv):
     parser = argparse.ArgumentParser(description="Resume una captura del ELM327 en Markdown.")
-    parser.add_argument("captures", nargs="+", type=Path, metavar="captura", help="archivos, en orden")
+    parser.add_argument(
+        "captures", nargs="+", type=Path, metavar="captura",
+        help="archivos dentro del directorio de trabajo, en orden",
+    )
     args = parser.parse_args(argv)
     try:
-        print(report(args.captures), end="")
+        directory = Path.cwd()
+        captures = [path.resolve(strict=True) for path in args.captures]
+        if any(not path.is_relative_to(directory) or not path.is_file() for path in captures):
+            raise OSError("cada captura debe ser un archivo dentro del directorio de trabajo")
+        print(report(captures), end="")
     except NoExchanges as error:
         print(f"Error: {error}", file=sys.stderr)
         return 1
