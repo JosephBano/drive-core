@@ -76,6 +76,8 @@ typedef struct {
     unsigned sequence; // muestras emitidas
     telemetry_sample_t last_sample; // la última emitida (para la pantalla y las alertas)
     gnss_fix_t last_fix; // posición incluida en la última muestra
+    bool (*read_gnss)(void *context, gnss_fix_t *fix); // NULL = sin receptor
+    void *gnss_context;
     uint32_t connected_at_ms;
     const obd_client_v3_t *v3;
     uint64_t uptime_ms;
@@ -93,6 +95,12 @@ bool obd_client_init(obd_client_t *client, const obd_client_config_t *config,
 // Opcional, después de init y antes del primer step. La configuración y su búfer
 // deben vivir hasta que deje de usarse el cliente.
 bool obd_client_enable_v3(obd_client_t *client, const obd_client_v3_t *config);
+
+// Opcional, después de init: receptor GNSS. read se llama en cada muestra, no debe bloquear y
+// devuelve false si no hay una posición reciente. Con el vehículo simulado no se usa: la
+// posición también es simulada.
+void obd_client_set_gnss(obd_client_t *client, bool (*read)(void *context, gnss_fix_t *fix),
+                         void *context);
 
 // Viaje v3 en curso o, si aún no empieza, el que emitirá la siguiente sesión. Devuelve
 // false, sin tocar id, en v2.

@@ -3,6 +3,7 @@ idf_component_register(
         main.c
         bt_spp_stream.c
         device_config.c
+        gnss_uart.c
         hal_buzzer_idf.c
         hal_oled_idf.c
         hal_storage_idf.c
