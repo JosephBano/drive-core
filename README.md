@@ -89,6 +89,14 @@ en la primera línea. En v3 la sesión puede contener el VIN del vehículo. Amba
 emiten también por UART. Si falla el montaje o la escritura, la captura sigue por UART.
 Después de corregir el problema o reinsertar la tarjeta, reinicia el ESP32 para reanudar el registro.
 
+El receptor GNSS (ATGM336H, 9600 baudios) se conecta con VCC a 3,3 V, GND a GND y su **TX al
+GPIO 16** (RX del UART2). El firmware no le envía nada, así que su RX queda sin conectar. En los
+módulos ESP32 con PSRAM el GPIO 16 está ocupado: compruébalo en tu placa. Con un vehículo real,
+la posición va en la telemetría v2 y v3, y deja de publicarse a los 5 s de perder la señal o el
+módulo. `STATUS` muestra `gnss=no_data` (no llega ninguna sentencia válida: cableado o velocidad),
+`no_fix` (llegan, pero sin posición) o `fix`. Con `SIM` la posición publicada es simulada, aunque
+`STATUS` siga informando la del receptor. El módulo es opcional.
+
 ### Modo captura
 
 Guarda cada intercambio con el ELM327 (qué se pidió, qué respondió y cuánto tardó) para validar

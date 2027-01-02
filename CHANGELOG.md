@@ -17,4 +17,5 @@ y este proyecto sigue [Versionado Semántico](https://semver.org/lang/es/).
 - Cliente de sincronización reanudable y esquema SQLite offline-first en `mobile/`.
 - Sincronización de viajes `telemetry-v3` en `mobile/`: tipos, migraciones de SQLite y almacén de viajes compatible con v1 y v2.
 - Modo captura: registro crudo de los intercambios con el ELM327 en la microSD (`CAPTURE on|off`) o desde Linux (`--capture`), con rotación, y `tools/capture_report.py` para resumirlo en el reporte de un vehículo.
+- Lectura del receptor GNSS por UART en el ESP32: posición real en la telemetría v2 y v3, con caducidad, y su estado en `STATUS`. Falta probarla con el módulo conectado.
 - Guía de contribución (`CONTRIBUTING.md`), plantillas de issues/PR, escaneo de secretos con Gitleaks, sanitizers (ASan/UBSan), análisis estático (`cppcheck`, `ruff`), SonarQube Cloud y flujo automático de versionado en GitHub Releases.

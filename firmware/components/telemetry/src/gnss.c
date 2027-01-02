@@ -18,7 +18,7 @@ static int hex_nibble(char c)
     return -1;
 }
 
-static bool verify_nmea_checksum(const char *sentence)
+bool gnss_checksum_valid(const char *sentence)
 {
     if (!sentence || sentence[0] != '$') {
         return false;
@@ -114,7 +114,7 @@ size_t gnss_simulate_rmc(unsigned step, char *buffer, size_t size)
 
 bool gnss_parse_rmc(const char *sentence, gnss_fix_t *fix)
 {
-    if (!sentence || !fix || !verify_nmea_checksum(sentence)) {
+    if (!sentence || !fix || !gnss_checksum_valid(sentence)) {
         return false;
     }
 

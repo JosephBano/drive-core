@@ -5,6 +5,7 @@
 #include "elm327_adapter.h"
 #include "elm327_capture.h"
 #include "elm327_stream.h"
+#include "gnss_uart.h"
 #include "hal_buzzer.h"
 #include "hal_display.h"
 #include "hal_storage.h"
@@ -93,6 +94,12 @@ static bool clock_sleep_ms(void *ctx, uint32_t ms)
         poll_console();
     }
     return true;
+}
+
+static bool read_gnss(void *ctx, gnss_fix_t *fix)
+{
+    (void)ctx;
+    return gnss_uart_get(fix) == GNSS_FIX;
 }
 
 static void client_log(void *ctx, const char *text)
@@ -194,7 +201,7 @@ static void print_status(void)
         device_config_format_mac(dev_cfg.mac, mac_text);
     }
     printf("STATUS: mode=%s mac=%s bt=%s bt_sleep=%s telemetry=v%u telemetry_config=v%u "
-           "capture=%s power=%s oled=%s sd=%s mute=%s heap=%lu\n",
+           "capture=%s gnss=%s power=%s oled=%s sd=%s mute=%s heap=%lu\n",
            oled_status.simulated ? "SIM" : "BT_SPP",
            mac_text,
            bt_spp_stream_is_connected() ? "connected" : "disconnected",
@@ -202,6 +209,7 @@ static void print_status(void)
            active_telemetry_version,
            (unsigned)dev_cfg.telemetry_version,
            capture_status(),
+           gnss_state_name(gnss_uart_get(NULL)),
            power_ctrl_is_sleeping() ? "SLEEP" : "ACTIVE",
            hal_display_is_ready() ? "ok" : "missing",
            hal_storage_is_ready() ? "ok" : "missing",
@@ -355,6 +363,7 @@ static void run_client(vehicle_adapter_t adapter)
         ESP_LOGE(TAG, "obd_client_init falló.");
         return;
     }
+    obd_client_set_gnss(&obd_client, read_gnss, NULL);
 
     obd_client_v3_t v3;
     if (dev_cfg.telemetry_version == DEVICE_TELEMETRY_V3) {
@@ -434,6 +443,7 @@ void app_main(void)
     hal_buzzer_init();
     hal_display_init(FIRMWARE_VERSION);
     oled_status.sd_ready = hal_storage_init();
+    gnss_uart_init();
     const vehicle_adapter_t adapter = init_adapter();
     oled_status.simulated = adapter.simulated;
     hal_buzzer_play_startup();

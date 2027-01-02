@@ -118,6 +118,13 @@ bool obd_client_enable_v3(obd_client_t *client, const obd_client_v3_t *config)
     return true;
 }
 
+void obd_client_set_gnss(obd_client_t *client, bool (*read)(void *context, gnss_fix_t *fix),
+                         void *context)
+{
+    client->read_gnss = read;
+    client->gnss_context = context;
+}
+
 bool obd_client_trip_id(const obd_client_t *client, char id[TELEMETRY_TRIP_ID_MAX + 1])
 {
     if (!client || !client->v3 || !id) {
@@ -349,6 +356,10 @@ static bool publish_sample(obd_client_t *client, telemetry_sample_t *sample,
     }
     if (adapter->simulated) {
         client->last_fix = gnss_simulate_fix(sample->sequence);
+    } else if (client->read_gnss) {
+        gnss_fix_t fix;
+        const bool has_fix = client->read_gnss(client->gnss_context, &fix);
+        client->last_fix = has_fix ? fix : (gnss_fix_t){0}; // nunca se repite la anterior
     }
     if (client->v3) {
         if (!emit_v3_sample(client, sample, values)) {

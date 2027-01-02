@@ -214,7 +214,7 @@ static void check_stream(void)
 typedef struct {
     char logs[64][160];
     unsigned log_count;
-    char last_json[512];
+    char last_json[1024];
     unsigned emitted;
     unsigned saves;
     char saved[256];
@@ -630,6 +630,51 @@ static void check_unsupported_pid(void)
     assert(bench.cap.log_count == logs); // el aviso sale una vez
 }
 
+static bool bench_gnss(void *context, gnss_fix_t *fix)
+{
+    *fix = *(const gnss_fix_t *)context;
+    return fix->valid;
+}
+
+static char v3_json[TELEMETRY_V3_JSON_MAX];
+
+static void cap_emit_trip(void *context, const char *trip_id, bool session, const char *json)
+{
+    (void)trip_id;
+    if (!session) {
+        cap_emit(context, json);
+    }
+}
+
+// Con un vehículo real, la posición es la del receptor, y se retira cuando este la pierde.
+static void check_gnss(bool v3)
+{
+    static const obd_client_v3_t v3_config = {
+        .device_id = "bench", .firmware = "test", .boot_id = 1, .emit = cap_emit_trip,
+        .buffer = v3_json, .size = sizeof v3_json,
+    };
+    gnss_fix_t fix = {true, 4.711, -74.0721, 36.0};
+    bench_start(&bench);
+    if (v3) {
+        assert(obd_client_enable_v3(&bench.client, &v3_config));
+    }
+    run_for(&bench.client, &bench.clock, 2000);
+    assert(strstr(bench.cap.last_json, "\"gnss\":{\"valid\":false}")); // sin receptor
+
+    obd_client_set_gnss(&bench.client, bench_gnss, &fix);
+    run_for(&bench.client, &bench.clock, 2000);
+    assert(strstr(bench.cap.last_json, v3 ? "\"version\":3" : "\"version\":2"));
+    assert(strstr(bench.cap.last_json, "\"gnss\":{\"valid\":true,\"lat\":4.711"));
+    assert(strstr(bench.cap.last_json, "\"lon\":-74.0721"));
+    assert(strstr(bench.cap.last_json, "\"speed_kmh\":36.0"));
+
+    const unsigned emitted = bench.cap.emitted;
+    fix.valid = false;
+    run_for(&bench.client, &bench.clock, 2000);
+    assert(bench.cap.emitted > emitted);
+    assert(strstr(bench.cap.last_json, "\"gnss\":{\"valid\":false}"));
+}
+
 // El vehículo no contesta las máscaras: se pide todo, como antes, sin insistir.
 static void check_unknown_pids(void)
 {
@@ -807,6 +852,8 @@ int main(void)
     check_hostile_adapter_name();
     check_unsupported_pid();
     check_unknown_pids();
+    check_gnss(false);
+    check_gnss(true);
     check_discover_after_silence();
     check_bus_error_on_discovery();
     check_rediscover_on_reconnect();
