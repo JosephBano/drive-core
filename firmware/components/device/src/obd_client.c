@@ -87,6 +87,7 @@ bool obd_client_init(obd_client_t *client, const obd_client_config_t *config,
         return false;
     }
     client->transport = obd_limiter_transport(&client->limiter);
+    client->uds_transport = obd_j1979_2_transport(&client->j1979_2, client->transport);
     dtc_monitor_init(&client->dtc, config->dtc_interval_ms, OBD_CLIENT_DTC_RETRY_MS);
 
     power_config_t power_config = POWER_CONFIG_DEFAULT;
@@ -228,6 +229,28 @@ static void read_voltage(const vehicle_adapter_t *adapter, power_input_t *input)
     }
 }
 
+static const obd_transport_t *vehicle_transport(const obd_client_t *client)
+{
+    return client->uses_uds ? &client->uds_transport : &client->transport;
+}
+
+// Lee las máscaras con el servicio 01 y, si el vehículo contesta pero no las da, como DID de
+// J1979-2. Recuerda cuál respondió.
+static obd_status_t discover_source(obd_client_t *client)
+{
+    obd_status_t status = obd_discover_pids(&client->transport, &client->pids);
+    bool uses_uds = false;
+    if ((status == OBD_ERR_NO_RESPONSE || status == OBD_ERR_NEGATIVE) &&
+        !client->limiter.cancelled && !adapter_lost(client)) {
+        status = obd_discover_pids(&client->uds_transport, &client->pids);
+        uses_uds = true;
+    }
+    if (status == OBD_OK) {
+        client->uses_uds = uses_uds;
+    }
+    return status;
+}
+
 // Al conectar, antes de la primera muestra. Devuelve false si el bus no responde: pedir la
 // muestra sería otro intento igual de lento.
 static bool discover_pids(obd_client_t *client)
@@ -235,7 +258,7 @@ static bool discover_pids(obd_client_t *client)
     if (client->pids_settled) {
         return true;
     }
-    obd_status_t status = obd_discover_pids(&client->transport, &client->pids);
+    const obd_status_t status = discover_source(client);
     if (client->limiter.cancelled) {
         return false; // Ctrl+C, quizá a mitad de las máscaras
     }
@@ -249,6 +272,9 @@ static bool discover_pids(obd_client_t *client)
             return false;
         }
         client->pids_settled = true;
+        if (client->uses_uds) {
+            logf_line(client, "Fuente: SAE J1979-2 (OBD sobre UDS).");
+        }
         log_pids(client);
         return true;
     }
@@ -267,6 +293,7 @@ static bool start_trip(obd_client_t *client)
         .vin = client->identity.vin,
         .protocol = client->identity.protocol,
         .supported_pids = client->pids.known ? &client->pids.all : NULL,
+        .j1979_2 = client->uses_uds,
     };
     const int written = telemetry_format_session_json(&session, v3->buffer, v3->size);
     if (written < 0 || (size_t)written >= v3->size) {
@@ -285,7 +312,8 @@ static bool emit_v3_sample(obd_client_t *client, const telemetry_sample_t *sampl
     const obd_client_v3_t *v3 = client->v3;
     const uint64_t uptime = client->uptime_ms + (uint32_t)(now_ms(client) - client->uptime_clock);
     const bool first = client->trip_id[0] == '\0';
-    int written = telemetry_format_json_v3(sample, values, client->adapter.simulated, uptime,
+    const char *source = client->adapter.simulated ? "sim" : client->uses_uds ? "j1979-2" : "j1979";
+    int written = telemetry_format_json_v3(sample, values, source, uptime,
                                           &client->last_fix, &client->dtc,
                                           first ? NULL : v3->buffer, first ? 0 : v3->size);
     if (written < 0 || (size_t)written >= v3->size) {
@@ -296,7 +324,7 @@ static bool emit_v3_sample(obd_client_t *client, const telemetry_sample_t *sampl
         if (!start_trip(client)) {
             return false;
         }
-        telemetry_format_json_v3(sample, values, client->adapter.simulated, uptime,
+        telemetry_format_json_v3(sample, values, source, uptime,
                                  &client->last_fix, &client->dtc, v3->buffer, v3->size);
     }
     v3->emit(client->io.context, client->trip_id, false, v3->buffer);
@@ -313,7 +341,7 @@ static bool publish_sample(obd_client_t *client, telemetry_sample_t *sample,
     const vehicle_adapter_t *adapter = &client->adapter;
     vehicle_identity_t identity = {0};
     if (!client->identified && adapter->identify &&
-        adapter->identify(adapter->context, &client->transport, &identity)) {
+        adapter->identify(adapter->context, vehicle_transport(client), &identity)) {
         identity.vin[OBD_VIN_LENGTH] = '\0';
         client->identified = true;
         client->identity = identity;
@@ -331,7 +359,7 @@ static bool publish_sample(obd_client_t *client, telemetry_sample_t *sample,
 
     // DTC al iniciar y luego cada dtc_interval_ms, no en cada muestra.
     if (client->power.state == POWER_ACTIVE &&
-        dtc_monitor_poll(&client->dtc, &client->transport, now_ms(client))) {
+        dtc_monitor_poll(&client->dtc, vehicle_transport(client), now_ms(client))) {
         log_dtc_list(client, "almacenados (03)", &client->dtc.stored);
         log_dtc_list(client, "pendientes (07)", &client->dtc.pending);
         log_dtc_list(client, "permanentes (0A)", &client->dtc.permanent);
@@ -413,16 +441,20 @@ static bool sample_vehicle(obd_client_t *client, power_action_t action, uint32_t
         // Reposo sin voltaje: una sola solicitud (RPM), muy espaciada.
         uint8_t response[8];
         size_t length = 0;
-        ok = obd_request_pid(&client->transport, 0x0C, response, sizeof response, &length) ==
+        ok = obd_request_pid(vehicle_transport(client), 0x0C, response, sizeof response, &length) ==
                  OBD_OK &&
              obd_decode(0x0C, response, length, &sample.rpm);
     } else {
-        ok = discover_pids(client) &&
-             telemetry_collect_cycle(&client->transport, &client->pids, &client->rotation,
-                                     client->sequence, &sample, fresh);
+        // Sin máscaras, a ciegas solo se pide con el servicio 01.
+        ok = discover_pids(client);
+        const obd_transport_t *transport =
+            client->pids.known ? vehicle_transport(client) : &client->transport;
+        ok = ok && telemetry_collect_cycle(transport, &client->pids, &client->rotation,
+                                           client->sequence, &sample, fresh);
         if (ok && !client->pids_settled) {
             // Responde, pero no a las máscaras: se pide todo.
             client->pids_settled = true;
+            client->uses_uds = false;
             logf_line(client, "PID soportados: desconocidos; se piden todos.");
         }
     }

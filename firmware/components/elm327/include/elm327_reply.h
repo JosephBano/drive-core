@@ -28,4 +28,13 @@ elm327_status_t elm327_reply_ecus(const char *raw, uint32_t *ecus, size_t max, s
 elm327_status_t elm327_reply_from(const char *raw, uint32_t ecu, uint8_t *out, size_t capacity,
                                   size_t *length);
 
+// Cuántos "respuesta pendiente" trae lo recibido hasta ahora. Desde la v2.1, el ELM327 espera
+// hasta 5 s más por cada uno (CAN y KWP), así que quien lee debe esperar al menos lo mismo.
+// Los anteriores no esperan: entregan el 7F xx 78 y queda como respuesta negativa.
+size_t elm327_reply_pending(const char *raw);
+
+// Prórroga por cada uno, con margen sobre los 5 s, y cuántas se conceden como máximo.
+#define ELM327_PENDING_EXTRA_MS 5500
+#define ELM327_PENDING_MAX 4
+
 #endif

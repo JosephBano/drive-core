@@ -100,6 +100,11 @@ def invalid_cases():
         ("22 desde j1979", catalog([edit(RPM, service="22", did="F40C", pid=None)]),
          "servicio '22' no permitido"),
         ("servicio de DTC", catalog([edit(RPM, service="03")]), "es de DTC y no define parámetros"),
+        # Equivalencia J1979-2
+        ("DID de otro PID", catalog([edit(RPM, did_j1979_2="F40D")]), "did_j1979_2 debe ser F4 y el PID"),
+        ("DID fuera de F4xx", catalog([edit(RPM, did_j1979_2="F10C")]), "does not match"),
+        ("DID equivalente en ampliado", catalog([edit(enhanced, did_j1979_2="F40C")]),
+         "el campo 'did_j1979_2' no corresponde"),
         # Direcciones, identificadores y unidades
         ("ampliado funcional", catalog([edit(enhanced, address="functional")]), "dirección física del módulo"),
         ("pid y did", catalog([edit(RPM, did="000C")]), "el campo 'did' no corresponde"),
@@ -445,6 +450,7 @@ def check_generator(tmp, path):
         ("otro decode", catalog([edit(RPM, decode="tabla")]), "decode 'tabla'"),
         ("campo desconocido", catalog([edit(RPM, factor=2)]), "factor"),
         ("did", catalog([edit(RPM, did="F40C")]), "did"),
+        ("DID de otro PID", catalog([edit(RPM, did_j1979_2="F40D")]), "did_j1979_2"),
         ("sin escala", catalog([edit(RPM, scale=None)]), "scale"),
         ("sin pid", catalog([edit(RPM, pid=None)]), "pid"),
         ("hex inválido", catalog([edit(RPM, pid="ZZ")]), "ZZ"),

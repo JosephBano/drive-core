@@ -49,6 +49,64 @@ static bool reply_obd(const elm327_fake_t *fake, char *response, size_t capacity
     return reply(response, capacity, framed);
 }
 
+// Un vehículo J1979-2 en CAN de 11 bits con un DTC confirmado (P0118-00) y uno pendiente
+// (P0133-00). text son los bytes de aplicación; aquí se les pone el marco ISO-TP.
+static bool reply_can(elm327_fake_t *fake, char *response, size_t capacity, unsigned service,
+                      const char *text)
+{
+    char framed[256];
+    size_t pos = 0;
+    for (; fake->uds_pending > 0; --fake->uds_pending) {
+        pos += (size_t)snprintf(framed + pos, sizeof framed - pos, "7E8037F%02X78\r", service);
+    }
+    const size_t length = strlen(text) / 2;
+    if (length <= 7) {
+        snprintf(framed + pos, sizeof framed - pos, "7E8%02X%s", (unsigned)length, text);
+        return reply(response, capacity, framed);
+    }
+    pos += (size_t)snprintf(framed + pos, sizeof framed - pos, "7E81%03X%.12s", (unsigned)length,
+                            text);
+    for (size_t at = 12, frame = 1; at < 2 * length; at += 14, ++frame) {
+        pos += (size_t)snprintf(framed + pos, sizeof framed - pos, "\r7E82%X%.14s",
+                                (unsigned)(frame % 16), text + at);
+    }
+    return reply(response, capacity, framed);
+}
+
+static bool reply_j1979_2(elm327_fake_t *fake, const char *cmd, char *response, size_t capacity)
+{
+    char text[32];
+    if (strcmp(cmd, "22F40C") == 0) {
+        snprintf(text, sizeof text, "62F40C%04X", (unsigned)(fake->rpm * 4.0));
+        return reply_can(fake, response, capacity, 0x22, text);
+    }
+    if (strcmp(cmd, "22F40D") == 0) {
+        snprintf(text, sizeof text, "62F40D%02X", (unsigned)fake->speed_kmh);
+        return reply_can(fake, response, capacity, 0x22, text);
+    }
+    if (strcmp(cmd, "22F405") == 0) {
+        snprintf(text, sizeof text, "62F405%02X", (unsigned)(fake->coolant_c + 40.0));
+        return reply_can(fake, response, capacity, 0x22, text);
+    }
+    static const struct {
+        const char *cmd;
+        unsigned service;
+        const char *text;
+    } fixed[] = {
+        {"22F400", 0x22, "62F40018180000"}, // 04, 05, 0C y 0D
+        {"22F404", 0x22, "62F40480"},
+        {"194233081E", 0x19, "594233FF1E04020118002F"},
+        {"194233041E", 0x19, "594233FF1E040201330027"},
+        {"195533", 0x19, "595533FF04"},
+    };
+    for (size_t i = 0; i < sizeof fixed / sizeof fixed[0]; ++i) {
+        if (strcmp(cmd, fixed[i].cmd) == 0) {
+            return reply_can(fake, response, capacity, fixed[i].service, fixed[i].text);
+        }
+    }
+    return reply(response, capacity, "NO DATA");
+}
+
 // Respuesta de 09 02 en KWP: cinco mensajes, el primero con un solo carácter del VIN.
 static bool reply_vin(const elm327_fake_t *fake, char *response, size_t capacity)
 {
@@ -124,6 +182,9 @@ bool elm327_fake_reply(elm327_fake_t *fake, const char *command, char *response,
     }
     if (!fake->ecu_on) {
         return reply(response, capacity, "NO DATA");
+    }
+    if (fake->j1979_2) {
+        return reply_j1979_2(fake, cmd, response, capacity);
     }
     char text[32];
     const char *mask = strcmp(cmd, "0100") == 0   ? fake->masks[0]

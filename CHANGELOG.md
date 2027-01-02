@@ -17,4 +17,5 @@ y este proyecto sigue [Versionado Semántico](https://semver.org/lang/es/).
 - Cliente de sincronización reanudable y esquema SQLite offline-first en `mobile/`.
 - Sincronización de viajes `telemetry-v3` en `mobile/`: tipos, migraciones de SQLite y almacén de viajes compatible con v1 y v2.
 - Modo captura: registro crudo de los intercambios con el ELM327 en la microSD (`CAPTURE on|off`) o desde Linux (`--capture`), con rotación, y `tools/capture_report.py` para resumirlo en el reporte de un vehículo.
+- Fuente SAE J1979-2 (OBD sobre UDS): detección automática, PID por `22 F4xx` y DTC por `19 42`/`19 55`, con la espera de "respuesta pendiente" (`7F xx 78`). Probada solo en simulador (`docs/j1979-2.md`).
 - Guía de contribución (`CONTRIBUTING.md`), plantillas de issues/PR, escaneo de secretos con Gitleaks, sanitizers (ASan/UBSan), análisis estático (`cppcheck`, `ruff`), SonarQube Cloud y flujo automático de versionado en GitHub Releases.
