@@ -188,6 +188,9 @@ def check_query(definition, where, errors):
     if definition.get("service") in DTC_SERVICES:
         errors.append(f"{where}: el servicio {definition['service']} es de DTC y no define "
                       "parámetros (los DTC se leen con dtc_monitor)")
+    did = definition.get("did_j1979_2")
+    if did is not None and (definition["service"] != "01" or did != "F4" + definition["pid"]):
+        errors.append(f"{where}: did_j1979_2 debe ser F4 y el PID, y solo para el servicio 01")
     if decode == "linear":
         low, high = representable_range(definition["scale"], definition["offset"],
                                         8 * definition["bytes"], definition.get("signed", False))

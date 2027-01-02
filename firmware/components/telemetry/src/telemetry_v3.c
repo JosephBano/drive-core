@@ -129,9 +129,11 @@ int telemetry_format_session_json(const telemetry_session_t *session, char *buff
         const char *separator = "";
         for (unsigned pid = 1; pid <= UINT8_MAX; ++pid) {
             if (pid % 0x20 != 0 && obd_pid_set_has(session->supported_pids, (uint8_t)pid)) {
-                const char identifier[] = {'0', '1', ':', hex[pid >> 4], hex[pid & 0x0f], '\0'};
+                const char digits[] = {hex[pid >> 4], hex[pid & 0x0f], '\0'};
                 append_text(&json, separator);
-                append_quoted(&json, identifier);
+                append_text(&json, session->j1979_2 ? "\"22:F4" : "\"01:");
+                append_text(&json, digits);
+                append_text(&json, "\"");
                 separator = ",";
             }
         }
@@ -200,10 +202,10 @@ static void append_parameter(json_t *json, const char *id, double value, const c
 }
 
 int telemetry_format_json_v3(const telemetry_sample_t *sample, const telemetry_values_t *values,
-                             bool simulated, uint64_t uptime_ms, const gnss_fix_t *gnss,
+                             const char *source, uint64_t uptime_ms, const gnss_fix_t *gnss,
                              const dtc_monitor_t *dtc, char *buffer, size_t size)
 {
-    if (!sample || (!buffer && size != 0)) {
+    if (!sample || !source || (!buffer && size != 0)) {
         return -1;
     }
     json_t json = {.buffer = buffer, .size = size};
@@ -217,8 +219,7 @@ int telemetry_format_json_v3(const telemetry_sample_t *sample, const telemetry_v
         for (unsigned i = 0; i < OBD_PARAM_COUNT; ++i) {
             if (values->present[i] && isfinite(values->values[i])) {
                 append_text(&json, separator);
-                append_parameter(&json, OBD_PARAMS[i].id, values->values[i],
-                                 simulated ? "sim" : "j1979");
+                append_parameter(&json, OBD_PARAMS[i].id, values->values[i], source);
                 separator = ",";
             }
         }
@@ -226,7 +227,7 @@ int telemetry_format_json_v3(const telemetry_sample_t *sample, const telemetry_v
     if (sample->has_battery_v && sample->battery_v >= 0 && sample->battery_v <= 40) {
         append_text(&json, separator);
         append_parameter(&json, "vehicle.battery_voltage", sample->battery_v,
-                         simulated ? "sim" : "adapter");
+                         strcmp(source, "sim") == 0 ? source : "adapter");
     }
     append_text(&json, "},\"gnss\":");
     append_gnss(&json, gnss);

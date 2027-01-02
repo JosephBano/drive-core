@@ -45,6 +45,7 @@ typedef struct {
     uint32_t latency_ms;  // demora de cada respuesta
     bool lose_after_half; // el enlace se cae a mitad de la siguiente respuesta
     size_t lose_at;
+    uint32_t pending_ms;    // demora de cada línea que sigue a un 7F xx 78
     bool nul_before_prompt; // la siguiente respuesta trae un NUL antes del '>'
 } fake_stream_t;
 
@@ -119,6 +120,10 @@ static int fs_read(void *context, uint32_t timeout_ms)
             s->clock->now += wait;
         }
         unsigned char byte = (unsigned char)s->queue[s->head++];
+        if (byte == '\r' && s->pending_ms > 0 && s->head >= 3 &&
+            memcmp(s->queue + s->head - 3, "78", 2) == 0) {
+            s->ready_at = s->clock->now + s->pending_ms;
+        }
         if (s->head == s->tail) {
             s->head = s->tail = 0;
         }
@@ -686,6 +691,67 @@ static void check_rediscover_on_reconnect(void)
     assert(bench.client.pids.known && !obd_pid_supported(&bench.client.pids, 0x1C));
 }
 
+// Vehículo J1979-2: no responde al servicio 01 y se lee todo por UDS, con el mismo ciclo.
+static void check_j1979_2(void)
+{
+    bench_start(&bench);
+    bench.fake.j1979_2 = true;
+    run_for(&bench.client, &bench.clock, 10000);
+    assert(bench.client.uses_uds && bench.client.pids.complete);
+    assert(bench.fake.pid_requests[0x00] == 1); // se probó una vez
+    assert(bench.fake.pid_requests[0x0C] == 0);
+    assert(bench.cap.emitted >= 9);
+    assert(strstr(bench.cap.last_json, "\"rpm\":800.00") &&
+           strstr(bench.cap.last_json, "\"coolant_c\":90") &&
+           strstr(bench.cap.last_json, "\"dtcs\":[\"P0118\"]"));
+    assert(logged(&bench.cap, "SAE J1979-2"));
+    assert(logged(&bench.cap, "DTC pendientes (07)   P0133"));
+    assert(logged(&bench.cap, "DTC permanentes (0A)  ninguno"));
+    assert(logged(&bench.cap, "VIN:       no disponible"));
+}
+
+// Al reconectar se vuelve a probar el servicio 01: puede ser otro vehículo.
+static void check_source_follows_vehicle(void)
+{
+    bench_start(&bench);
+    bench.fake.j1979_2 = true;
+    run_for(&bench.client, &bench.clock, 3000);
+    assert(bench.client.uses_uds);
+    bench.fake.bus_error = true;
+    while (bench.elm.session.connected) {
+        bench.clock.now += obd_client_step(&bench.client, NULL);
+    }
+    bench.fake.bus_error = false;
+    bench.fake.j1979_2 = false;
+    run_for(&bench.client, &bench.clock, 5000);
+    assert(!bench.client.uses_uds && bench.client.pids.known);
+    assert(bench.fake.pid_requests[0x0C] > 0);
+}
+
+// La ECU pide tiempo (7F 22 78) y tarda más que el plazo normal: se espera, con un límite.
+static void check_response_pending(void)
+{
+    bench_start(&bench);
+    bench.fake.j1979_2 = true;
+    run_for(&bench.client, &bench.clock, 3000);
+    uint8_t response[8];
+    size_t length = 0;
+    bench.stream.pending_ms = 4500;
+    bench.fake.uds_pending = 2;
+    const unsigned requests = bench.fake.bus_requests;
+    const uint32_t before = bench.clock.now;
+    assert(obd_request_pid(&bench.client.uds_transport, 0x0C, response, sizeof response,
+                           &length) == OBD_OK);
+    assert(length == 4 && bench.clock.now - before > 9000);
+    assert(bench.fake.bus_requests == requests + 1); // no se repite la solicitud
+
+    bench.fake.uds_pending = 20;
+    const uint32_t start = bench.clock.now;
+    assert(obd_request_pid(&bench.client.uds_transport, 0x0C, response, sizeof response,
+                           &length) == OBD_ERR_NO_RESPONSE);
+    assert(bench.clock.now - start <= 5000 + 4 * 5500);
+}
+
 // Ctrl+C a mitad del descubrimiento: no es un fallo del vehículo.
 static void check_cancelled_discovery(void)
 {
@@ -811,6 +877,9 @@ int main(void)
     check_bus_error_on_discovery();
     check_rediscover_on_reconnect();
     check_cancelled_discovery();
+    check_j1979_2();
+    check_source_follows_vehicle();
+    check_response_pending();
     puts("obd_client_test: OK");
     return 0;
 }

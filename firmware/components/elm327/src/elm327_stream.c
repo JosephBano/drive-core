@@ -1,6 +1,7 @@
 #include "elm327_stream.h"
 
 #include "elm327.h"
+#include "elm327_reply.h"
 
 #include <string.h>
 
@@ -39,6 +40,7 @@ bool elm327_stream_exchange(void *context, const char *command, char *response,
     }
 
     size_t total = 0;
+    size_t pending = 0;
     for (;;) {
         uint32_t elapsed = stream->now_ms(stream->context) - start;
         if (elapsed >= timeout_ms) {
@@ -61,6 +63,14 @@ bool elm327_stream_exchange(void *context, const char *command, char *response,
         response[total] = '\0';
         if (byte == '>') {
             return true;
+        }
+        if (byte == '\r' && pending < ELM327_PENDING_MAX &&
+            elm327_reply_pending(response) > pending) {
+            ++pending;
+            elapsed = stream->now_ms(stream->context) - start;
+            if (timeout_ms < elapsed + ELM327_PENDING_EXTRA_MS) {
+                timeout_ms = elapsed + ELM327_PENDING_EXTRA_MS;
+            }
         }
     }
 }

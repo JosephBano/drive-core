@@ -36,9 +36,28 @@ bool obd_service_allowed(uint8_t service)
     }
 }
 
-bool obd_policy_authorize(uint8_t service)
+bool obd_request_allowed(uint8_t service, const uint8_t *data, size_t length)
 {
     if (obd_service_allowed(service)) {
+        return true;
+    }
+    if (!data) {
+        return false;
+    }
+    switch (service) {
+    case 0x22:
+        return length == 2 && data[0] == 0xF4;
+    case 0x19: // 33: grupo funcional de emisiones
+        return (length == 4 && data[0] == 0x42 && data[1] == 0x33) ||
+               (length == 2 && data[0] == 0x55 && data[1] == 0x33);
+    default:
+        return false;
+    }
+}
+
+bool obd_policy_authorize(uint8_t service, const uint8_t *data, size_t length)
+{
+    if (obd_request_allowed(service, data, length)) {
         return true;
     }
     ++rejected_count;
