@@ -69,6 +69,7 @@
         "service": { "type": "string", "pattern": "^[0-9A-F]{2}$" },
         "pid": { "description": "Identificador de 1 byte (servicios 01, 02, 21).", "type": "string", "pattern": "^[0-9A-F]{2}$" },
         "did": { "description": "Identificador de 2 bytes (servicio 22).", "type": "string", "pattern": "^[0-9A-F]{4}$" },
+        "did_j1979_2": { "description": "El mismo parámetro en un vehículo SAE J1979-2: DID del servicio 22 con los mismos datos. Es F4 seguido del PID.", "type": "string", "pattern": "^F4[0-9A-F]{2}$" },
         "command": { "description": "Lectura propia del adaptador, sin tráfico en el bus.", "enum": ["ATRV"] },
         "decode": { "enum": ["linear", "bitfield", "ascii_number"] },
         "start": { "description": "Primer byte de datos tras el eco del servicio y el identificador.", "type": "integer", "minimum": 0, "default": 0 },
@@ -114,7 +115,8 @@
         },
         {
           "if": { "properties": { "source": { "const": "j1979" } }, "required": ["source"] },
-          "then": { "properties": { "address": { "const": "functional" }, "service": { "$ref": "#/$defs/services_j1979" } } }
+          "then": { "properties": { "address": { "const": "functional" }, "service": { "$ref": "#/$defs/services_j1979" } } },
+          "else": { "not": { "required": ["did_j1979_2"] } }
         },
         {
           "if": { "properties": { "source": { "const": "j1979-2" } }, "required": ["source"] },

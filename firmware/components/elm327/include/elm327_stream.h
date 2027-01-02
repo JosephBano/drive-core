@@ -23,7 +23,8 @@ typedef struct {
 } elm327_stream_t;
 
 // context apunta a un elm327_stream_t. Devuelve false si no hay conexión, se cayó, se
-// agotó el tiempo o la respuesta no cabe (capacity incluye el NUL).
+// agotó el tiempo o la respuesta no cabe (capacity incluye el NUL). Un "respuesta pendiente"
+// del vehículo prorroga el plazo (elm327_reply_pending).
 bool elm327_stream_exchange(void *context, const char *command, char *response,
                             size_t capacity, uint32_t timeout_ms);
 

@@ -16,7 +16,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-COMMON_KEYS = {"id", "name", "source", "address", "service", "pid", "decode", "start", "bytes", "examples", "notes"}
+COMMON_KEYS = {"id", "name", "source", "address", "service", "pid", "did_j1979_2", "decode", "start", "bytes", "examples", "notes"}
 DECODE_KEYS = {"linear": COMMON_KEYS | {"unit", "signed", "scale", "offset", "min", "max"},
                "bitfield": COMMON_KEYS | {"fields"}}
 FIELD_KEYS = {"key", "name", "byte", "bit", "width"}
@@ -102,6 +102,11 @@ def rows(definition):
         raise ValueError(f"service '{definition['service']}' no se genera")
     if not re.fullmatch(r"[0-9A-F]{2}", definition["pid"]):
         raise ValueError(f"pid '{definition['pid']}' debe tener dos dígitos hexadecimales")
+
+    # El firmware lo deduce del PID (obd_j1979_2.c): el catálogo no puede decir otra cosa.
+    did = definition.get("did_j1979_2")
+    if did is not None and (definition["service"] != "01" or did != "F4" + definition["pid"]):
+        raise ValueError(f"did_j1979_2 '{did}' no corresponde al PID")
 
     size = integer(definition["bytes"], 1, 4, "bytes")
     start = integer(definition.get("start", 0), 0, 0xFF, "start")

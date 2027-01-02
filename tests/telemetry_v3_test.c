@@ -50,6 +50,10 @@ static void check_session(void)
     length = telemetry_format_session_json(&session, line, sizeof line);
     assert(length > 1984 && (size_t)length < sizeof line);
     assert(strstr(line, "\"01:FF\"]"));
+    session.j1979_2 = true;
+    length = telemetry_format_session_json(&session, line, sizeof line);
+    assert(length > 2480 && (size_t)length < sizeof line);
+    assert(strstr(line, "[\"22:F401\",") && strstr(line, "\"22:F4FF\"]"));
     session.firmware = "build\r\nother line";
     assert(telemetry_format_session_json(&session, NULL, 0) == -1);
 }
@@ -69,7 +73,7 @@ static void check_sample(void)
                          .pending = {.count = 2, .codes = {"P0118", "U0100"}},
                          .permanent = {.count = 1, .codes = {"P0133"}}};
     char line[TELEMETRY_V3_JSON_MAX];
-    int length = telemetry_format_json_v3(&sample, &values, false, UINT64_C(4294967300),
+    int length = telemetry_format_json_v3(&sample, &values, "j1979", UINT64_C(4294967300),
                                          NULL, &dtc, line, sizeof line);
     assert(length > 0 && (size_t)length == strlen(line));
     assert(strstr(line, "\"uptime_ms\":4294967300"));
@@ -78,13 +82,17 @@ static void check_sample(void)
     assert(strstr(line, "\"obd.monitor_status.mil\":{\"v\":1,\"src\":\"j1979\"}"));
     assert(!strstr(line, "coolant") && !strstr(line, "vehicle.speed") && !strstr(line, "null"));
     assert(strstr(line, "\"dtcs\":[\"P0118\",\"U0100\",\"P0133\"]"));
+    assert(telemetry_format_json_v3(&sample, &values, "j1979-2", 0, NULL, NULL, line,
+                                    sizeof line) > 0);
+    assert(strstr(line, "\"engine.rpm\":{\"v\":812.25,\"src\":\"j1979-2\"}"));
+    assert(strstr(line, "\"vehicle.battery_voltage\":{\"v\":13.5,\"src\":\"adapter\"}"));
     sample.has_battery_v = false;
     const gnss_fix_t fix = {true, 4.711, -74.0721, 1.0};
-    length = telemetry_format_json_v3(&sample, NULL, false, 0, &fix, NULL, line, sizeof line);
+    length = telemetry_format_json_v3(&sample, NULL, "j1979", 0, &fix, NULL, line, sizeof line);
     assert(length > 0);
     assert(strstr(line, "\"params\":{}"));
     assert(strstr(line, "\"gnss\":{\"valid\":true,"));
-    assert(telemetry_format_json_v3(&sample, NULL, false, 0, &fix, NULL, line, 4) == length);
+    assert(telemetry_format_json_v3(&sample, NULL, "j1979", 0, &fix, NULL, line, 4) == length);
     assert(line[3] == '\0');
 }
 

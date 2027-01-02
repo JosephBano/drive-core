@@ -255,7 +255,7 @@ static size_t send_request(elm327_link_t *link, uint8_t service, const uint8_t *
         return 0;
     }
     // Toda solicitud al vehículo pasa por la política antes de enviarse.
-    if (!obd_policy_authorize(service)) {
+    if (!obd_policy_authorize(service, data, data_len)) {
         return 0;
     }
 

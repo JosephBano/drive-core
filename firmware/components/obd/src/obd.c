@@ -35,7 +35,7 @@ obd_status_t obd_request(const obd_transport_t *transport, uint8_t service, cons
         data_len > OBD_MAX_REQUEST_DATA || !response || capacity == 0 || !length) {
         return OBD_ERR_ARGUMENT;
     }
-    if (!obd_policy_authorize(service)) {
+    if (!obd_policy_authorize(service, data, data_len)) {
         return OBD_ERR_REJECTED;
     }
 
@@ -78,7 +78,7 @@ obd_status_t obd_request_all(const obd_transport_t *transport, uint8_t service,
         capacity == 0) {
         return OBD_ERR_ARGUMENT;
     }
-    if (!obd_policy_authorize(service)) {
+    if (!obd_policy_authorize(service, data, data_len)) {
         return OBD_ERR_REJECTED;
     }
 

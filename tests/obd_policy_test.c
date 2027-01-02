@@ -97,6 +97,31 @@ static size_t load_doc_table(void)
     return listed;
 }
 
+// Las lecturas de J1979-2 se permiten por sus datos, sin la bandera; nada más de 22 y 19.
+static void check_j1979_2(void)
+{
+    const bool extended = DRIVECORE_OBD_EXTENDED_SERVICES;
+    uint8_t data[6] = {0};
+    for (unsigned first = 0; first < 256; ++first) {
+        for (unsigned second = 0; second < 256; ++second) {
+            data[0] = (uint8_t)first;
+            data[1] = (uint8_t)second;
+            for (size_t length = 0; length <= sizeof data; ++length) {
+                const bool did = length == 2 && first == 0xF4;
+                const bool dtc = second == 0x33 && ((length == 4 && first == 0x42) ||
+                                                   (length == 2 && first == 0x55));
+                assert(obd_request_allowed(0x22, data, length) == (did || extended));
+                assert(obd_request_allowed(0x19, data, length) == (dtc || extended));
+                // Los mismos datos no abren ningún otro servicio.
+                assert(!obd_request_allowed(0x2E, data, length));
+                assert(!obd_request_allowed(0x14, data, length));
+                assert(!obd_request_allowed(0x31, data, length));
+            }
+        }
+    }
+    assert(obd_request_allowed(0x22, NULL, 2) == extended);
+}
+
 int main(void)
 {
     size_t listed = load_doc_table();
@@ -135,12 +160,15 @@ int main(void)
         assert(!obd_service_allowed(never_allowed[i]));
     }
 
+    check_j1979_2();
+
     // obd_policy_authorize decide igual y registra cada rechazo.
     unsigned long before = obd_policy_rejected_count();
-    assert(obd_policy_authorize(0x01));
+    const uint8_t pid = 0x0C;
+    assert(obd_policy_authorize(0x01, &pid, 1));
     assert(obd_policy_rejected_count() == before);
-    assert(!obd_policy_authorize(0x04));
-    assert(!obd_policy_authorize(0x27));
+    assert(!obd_policy_authorize(0x04, NULL, 0));
+    assert(!obd_policy_authorize(0x27, &pid, 1));
     assert(obd_policy_rejected_count() == before + 2);
 
     return 0;

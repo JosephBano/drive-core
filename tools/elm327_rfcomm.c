@@ -2,6 +2,7 @@
 
 #include "elm327_adapter.h"
 #include "elm327_capture.h"
+#include "elm327_reply.h"
 #include "obd_client.h"
 #include "protocol_memory.h"
 
@@ -214,6 +215,7 @@ static bool rfcomm_exchange(void *context, const char *command, char *response, 
     }
 
     size_t total = 0;
+    size_t pending = 0;
     response[0] = '\0';
     uint64_t deadline = start_ms + timeout_ms;
 
@@ -282,6 +284,13 @@ static bool rfcomm_exchange(void *context, const char *command, char *response, 
                 fputc('\n', stderr);
             }
             return true;
+        }
+        // El vehículo pidió tiempo: el adaptador sigue esperando y aquí también.
+        const size_t now_pending = elm327_reply_pending(response);
+        if (now_pending > pending && pending < ELM327_PENDING_MAX) {
+            pending = now_pending;
+            const uint64_t extended = monotonic_ms() + ELM327_PENDING_EXTRA_MS;
+            deadline = extended > deadline ? extended : deadline;
         }
     }
 

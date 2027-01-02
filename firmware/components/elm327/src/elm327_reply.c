@@ -78,7 +78,7 @@ static bool parse_frame(const char *line, const char *end, frame_t *frame)
     uint8_t digits[2 * (KLINE_MAX)];
     size_t count = 0;
     for (; line < end; ++line) {
-        if (isspace((unsigned char)*line)) {
+        if (*line == ' ' || *line == '\t') {
             continue;
         }
         int nibble = hex_value(*line);
@@ -280,4 +280,19 @@ elm327_status_t elm327_reply_from(const char *raw, uint32_t ecu, uint8_t *out, s
     }
     *length = message.length;
     return ELM327_OK;
+}
+
+size_t elm327_reply_pending(const char *raw)
+{
+    size_t count = 0;
+    frame_t frame;
+    while (raw && next_frame(&raw, &frame) == ELM327_OK) {
+        const size_t start = frame.can ? 1 : 0; // tras el PCI
+        if (frame.length >= start + 3 && (!frame.can || frame.data[0] == 3) &&
+            (frame.can || frame.length == 3) && frame.data[start] == NEGATIVE_RESPONSE &&
+            frame.data[start + 2] == NRC_RESPONSE_PENDING) {
+            ++count;
+        }
+    }
+    return count;
 }

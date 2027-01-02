@@ -62,7 +62,7 @@ El Racer no depende de los otros vehículos: puede hacerse en cuanto exista v3.
 
 | | Orden | Issue | Depende de |
 | --- | --- | --- | --- |
-| [ ] | M4.1 | [#24](https://github.com/JosephBano/drive-core/issues/24) J1979-2 (OBD sobre UDS) | #13, #16 |
+| [x] | M4.1 | [#24](https://github.com/JosephBano/drive-core/issues/24) J1979-2 (OBD sobre UDS) | #13, #16 |
 | [ ] | M4.2 | [#25](https://github.com/JosephBano/drive-core/issues/25) Parámetros ampliados y perfiles por fabricante | #12, #22 |
 | [ ] | M4.3 | [#26](https://github.com/JosephBano/drive-core/issues/26) cantools + OpenDBC | #18, #20 |
 | [ ] | M4.4 | [#27](https://github.com/JosephBano/drive-core/issues/27) Escucha pasiva TWAI listen-only | #18 |

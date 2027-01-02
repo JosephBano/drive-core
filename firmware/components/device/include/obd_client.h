@@ -10,6 +10,7 @@
 // propios campos: no se copia ni se mueve después de obd_client_init.
 
 #include "dtc_monitor.h"
+#include "obd_j1979_2.h"
 #include "obd_limiter.h"
 #include "obd_pids.h"
 #include "power_monitor.h"
@@ -59,6 +60,9 @@ typedef struct {
     vehicle_identity_t identity; // protocolo y VIN detectados en la conexión actual
     obd_limiter_t limiter;
     obd_transport_t transport; // limitado: todo lo que va al vehículo pasa por aquí
+    obd_j1979_2_t j1979_2;
+    obd_transport_t uds_transport; // lo mismo, sobre transport, para vehículos con J1979-2
+    bool uses_uds;             // el último vehículo que informó sus PID usa J1979-2
     obd_pids_t pids;           // soportados; se descubren al conectar
     bool pids_retried;         // ya se reconectó una vez por una lista incompleta
     bool pids_settled;         // ya no hace falta preguntar por ellos en esta conexión

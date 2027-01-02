@@ -34,6 +34,7 @@ Son dos tipos de definición distintos y van en listas separadas del mismo archi
 | `address` | consultas al vehículo | `functional` (legislado) o la dirección física del módulo en hex. `enhanced` exige dirección física |
 | `service` | consultas al vehículo | Servicio en hex. Solo los permitidos para esa fuente en `docs/seguridad.md`; los de DTC (03, 07, 0A, 19) no definen parámetros |
 | `pid` / `did` | consultas al vehículo | `pid` (1 byte) para 01, 02 y 21; `did` (2 bytes) para 22. Nunca los dos |
+| `did_j1979_2` | no | Solo `j1979`: DID con el que se pide el mismo dato en un vehículo J1979-2. Siempre `F4` y el `pid` (`engine.rpm`: `01 0C` o `22 F40C`) |
 | `command` | `adapter` | Lectura propia del adaptador, sin tráfico en el bus (`ATRV`) |
 | `decode` | sí | `linear`, `bitfield` o `ascii_number` |
 | `start` | no | Primer byte de datos tras el eco del servicio y el identificador (0 por defecto) |
@@ -92,7 +93,7 @@ uno por campo) y `obd_params.c` (la tabla constante). Se generan en la carpeta d
 se versionan. Lo ejecutan ESP-IDF, `make test` y los sketches de Arduino.
 
 `obd_decode_param()` decodifica por `obd_param_t` y `obd_decode()` por PID del servicio 01. Solo se
-generan por ahora las consultas `j1979`; lo demás en `standards/` es un error, para que ningún
+generan por ahora las consultas `j1979`, que sirven también para J1979-2 (`docs/j1979-2.md`); lo demás en `standards/` es un error, para que ningún
 parámetro falte sin aviso. `adapters/` no entra en la tabla.
 
 Nunca incluyas un VIN ni datos de un vehículo concreto que identifiquen a su dueño.
