@@ -78,7 +78,7 @@ static bool parse_frame(const char *line, const char *end, frame_t *frame)
     uint8_t digits[2 * (KLINE_MAX)];
     size_t count = 0;
     for (; line < end; ++line) {
-        if (isspace((unsigned char)*line)) {
+        if (*line == ' ' || *line == '\t') {
             continue;
         }
         int nibble = hex_value(*line);
